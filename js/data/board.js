@@ -17,6 +17,7 @@ export const ECONOMY = {
   sellLandRate: 0.5,                    // 땅 팔 때(땅값의 절반)
 
   jailTurns: 2,          // 통신 두절 최대 턴
+  blackHoleTurns: 3,     // 블랙홀에 갇히는 턴(더블이면 탈출, 한 번 더 굴리기는 없음)
   jailFee: 100,          // 통신 두절 복구비
   danuriFee: 50,         // 다누리 탑승료
   asteroidIncome: 20,    // 소행성 채굴권(라운드 시작마다)
@@ -64,7 +65,8 @@ export const GROUPS = {
 // 태양계 정복: 지구를 뺀 행성 7개
 export const CONQUEST_TILES = [1, 3, 5, 9, 11, 14, 16];
 
-// type: start | land | mission | event | jail | fund | observatory | danuri
+// type: start | land | mission | event | jail | fund | observatory | danuri | blackhole | timewarp
+// 모서리: 0 지구 기지, 6 통신 두절, 12 블랙홀, 18 타임 워프
 export const TILES = [
   { id: 0, type: 'start', name: '지구 기지', sub: '출발' },
   {
@@ -103,21 +105,21 @@ export const TILES = [
     ability: '고리 관광', abilityText: '통행료 1.5배',
     basis: '얼음과 암석으로 된 뚜렷한 고리', page: '231', tollMult: 1.5,
   },
-  { id: 12, type: 'fund', name: '우주 탐사 기금' },
+  { id: 12, type: 'blackhole', name: '블랙홀' },
   { id: 13, type: 'observatory', name: '별자리 관측소' },
   {
     id: 14, type: 'land', key: 'uranus', name: '천왕성', group: 'jovian', price: 260, toll: 70,
     ability: '누워서 도는 행성', abilityText: '손님은 다음 턴에 거꾸로 이동',
     basis: '자전축과 공전 궤도면이 거의 나란함', page: '231',
   },
-  { id: 15, type: 'mission', name: '미션 카드' },
+  { id: 15, type: 'fund', name: '우주 탐사 기금' },
   {
     id: 16, type: 'land', key: 'neptune', name: '해왕성', group: 'jovian', price: 300, toll: 80,
     ability: '태양계 끝', abilityText: '손님은 통행료를 낸 뒤 우주 사건 카드 1장을 뽑음',
     basis: '가장 바깥쪽 행성, 대흑점', page: '231',
   },
-  { id: 17, type: 'event', name: '우주 사건 카드' },
-  { id: 18, type: 'danuri', name: '다누리 탐사선' },
+  { id: 17, type: 'danuri', name: '다누리 탐사선' },
+  { id: 18, type: 'timewarp', name: '타임 워프' },
   {
     id: 19, type: 'land', key: 'pluto', name: '명왕성', group: 'minor', price: 50, toll: 10,
     ability: '행성 자격 미달', abilityText: '가장 싸지만 능력 없음',
@@ -139,21 +141,30 @@ export const TILES = [
 
 export const BOARD_SIZE = TILES.length; // 24
 export const JAIL_TILE = 6;
-export const FUND_TILE = 12;
-export const DANURI_TILE = 18;
+export const BLACKHOLE_TILE = 12;
+export const FUND_TILE = 15;
+export const DANURI_TILE = 17;
+export const TIMEWARP_TILE = 18;
 export const COMET_TILE = 20;
 export const START_TILE = 0;
 
 export const TILE_TYPE_NAMES = {
   start: '출발 코너', land: '땅', mission: '퀴즈 칸', event: '운 칸',
-  jail: '코너', fund: '코너', observatory: '퀴즈 칸', danuri: '코너',
+  jail: '코너', fund: '특수 칸', observatory: '퀴즈 칸', danuri: '특수 칸',
+  blackhole: '코너', timewarp: '코너',
 };
 
-export const CORNER_TEXT = {
-  0: '지나가면 +200C, 정확히 멈추면 +300C',
-  6: '강한 태양 활동으로 무선 통신이 끊긴 곳. 최대 2턴 갇힘. 더블·탈출 퀴즈·복구비 100C로 탈출',
-  12: '모든 벌금과 수수료가 쌓이는 곳. 멈춘 사람이 전부 가져감',
-  18: '탑승료 50C를 기금에 내면 다음 턴에 원하는 칸으로 바로 이동',
+// 땅이 아닌 칸의 설명(칸 종류별)
+export const TILE_TEXT = {
+  start: '지나가면 +200C, 정확히 멈추면 +300C',
+  jail: '강한 태양 활동으로 무선 통신이 끊긴 곳. 최대 2턴 갇힘. 더블·탈출 퀴즈·복구비 100C로 탈출',
+  fund: '모든 벌금과 수수료가 쌓이는 곳. 멈춘 사람이 전부 가져감',
+  danuri: '탑승료 50C를 기금에 내면 다음 턴에 원하는 칸으로 바로 이동',
+  blackhole: '멈추면 3턴 동안 움직이지 못함. 내 차례에 주사위를 굴려 더블이 나오면 탈출(나온 수만큼 이동, 한 번 더 굴리기는 없음)',
+  timewarp: '다른 사람 1명의 말을 원하는 칸으로 보냄. 남의 땅이면 그 자리에서 통행료를 내고, 블랙홀이면 갇힘. 지구 기지 보급은 없음',
+  mission: '잠긴 카드 3장(★, ★★, ★★★) 중 하나를 골라 퀴즈를 맞히면 카드가 열립니다.',
+  event: '퀴즈 없이 우주 사건 카드를 바로 뒤집습니다.',
+  observatory: '7-2 단원 문제(난이도 2∼3)를 맞히면 황도 12궁 별자리 카드 1장을 받습니다. 별자리 카드 1장은 통행료 1회 면제, 서로 다른 3장은 +300C.',
 };
 
 export const PLAYER_COLORS = [

@@ -1,7 +1,7 @@
 // 컴퓨터 플레이어: 지금 상태를 보고 행동 하나를 고른다.
 // rnd: 0 이상 1 미만의 수를 돌려주는 함수(엔진이 넘김)
 
-import { TILES, GROUPS, AI_LEVELS, AI_RULES, ECONOMY, BOARD_SIZE } from '../data/board.js';
+import { TILES, GROUPS, AI_LEVELS, AI_RULES, ECONOMY, BOARD_SIZE, BLACKHOLE_TILE } from '../data/board.js';
 import {
   playerById, currentPlayer, tollFor, buildCost, canBuildOn, totalAssets,
   canExchangeZodiac, activePlayers, landsOf, whoMustAct,
@@ -34,6 +34,8 @@ function tileScore(s, p, tileId) {
     case 'event': return 5;
     case 'jail': return 0;
     case 'danuri': return 8;
+    case 'blackhole': return -60;
+    case 'timewarp': return 25;
     case 'land':
       if (!st.owner) return p.cash - t.price > AI_RULES.buyKeepCash ? 30 + t.price / 10 : 5;
       if (st.owner === p.id) return canBuildOn(s, p, tileId) ? 25 : 10;
@@ -105,6 +107,8 @@ export function decideAI(s, pid, rnd) {
       if (s.settings.negotiation && acc >= AI_RULES.negotiateMinAcc) return { type: 'tollQuiz', pid };
       return { type: 'tollPay', pid };
     }
+    case 'blackHole':
+      return { type: 'bhRoll', pid };
     case 'jail':
       if (p.cash > 600) return { type: 'jailPay', pid };
       if (acc >= 0.7) return { type: 'jailQuiz', pid };
@@ -173,6 +177,24 @@ function chooseTarget(s, p, pend) {
     }
     case 'flareAlert':
       return richestOpponent(s, p.id, o) || o[0];
+    case 'warpWho': {
+      // 갇혀 있지 않은 상대 중 총자산 1위
+      const free = o.filter((id) => !(playerById(s, id).bhTurns > 0));
+      return richestOpponent(s, p.id, free.length ? free : o) || o[0];
+    }
+    case 'warpWhere': {
+      // 내 땅 중 통행료가 가장 비싼 곳. 내 땅이 없으면 블랙홀
+      let best = null;
+      let bestToll = 0;
+      for (const i of o) {
+        const st = s.tiles[i];
+        if (!st || st.owner !== p.id) continue;
+        const tl = tollFor(s, i, null);
+        if (tl > bestToll) { bestToll = tl; best = i; }
+      }
+      if (best != null) return best;
+      return o.includes(BLACKHOLE_TILE) ? BLACKHOLE_TILE : o[0];
+    }
     case 'swapMine': {
       let best = o[0];
       for (const i of o) if (TILES[i].price < TILES[best].price) best = i;

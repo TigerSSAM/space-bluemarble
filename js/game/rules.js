@@ -4,7 +4,7 @@
 
 import {
   ECONOMY, TILES, GROUPS, MOON_PHASES, SUN_STAGES, CONQUEST_TILES,
-  BOARD_SIZE, JAIL_TILE, DANURI_TILE, COMET_TILE, AI_LEVELS,
+  BOARD_SIZE, JAIL_TILE, DANURI_TILE, COMET_TILE, AI_LEVELS, BLACKHOLE_TILE, TIMEWARP_TILE,
 } from '../data/board.js';
 import { EVENT_CARDS, MISSION_CARDS, ZODIAC, findMissionCard, findEventCard } from '../data/cards.js';
 import { publicQuiz } from './state.js';
@@ -382,6 +382,9 @@ function handle(env) {
     case 'jailPay':
       return handleJail(env, p);
 
+    case 'bhRoll':
+      return handleBlackHole(env, p);
+
     case 'target':
       return handleTarget(env);
 
@@ -475,6 +478,11 @@ function beginTurn(env) {
     canBuild: false, built: false, cometUsed: false, cometPending: false,
   };
   ev.push({ t: 'turn', pid: p.id, round: s.round });
+  if (p.bhTurns > 0) {
+    s.phase = 'blackHole';
+    s.pending = { kind: 'blackHole', actor: p.id, left: p.bhTurns };
+    return;
+  }
   if (p.jailTurns > 0) {
     s.phase = 'jail';
     s.pending = { kind: 'jail', actor: p.id };
@@ -602,6 +610,7 @@ function sendToJail(env, p) {
   const from = p.pos;
   p.pos = JAIL_TILE;
   p.jailTurns = E.jailTurns;
+  p.bhTurns = 0;
   p.danuriReady = false;
   env.ev.push({ t: 'jail', pid: p.id, from });
   log(env, `${p.name}: 통신 두절 구역에 갇힘 (최대 ${E.jailTurns}턴)`);
@@ -659,6 +668,18 @@ function resolveTile(env) {
     case 'observatory':
       startQuiz(env, { kind: 'observatory', actor: p.id, levels: [2, 3], unit: '7-2', resume: 'landing' });
       return;
+    case 'blackhole':
+      trapInBlackHole(env, p);
+      finishLanding(env);
+      return;
+    case 'timewarp': {
+      const others = activePlayers(s).filter((o) => o.id !== p.id).map((o) => o.id);
+      if (!others.length) { finishLanding(env); return; }
+      ev.push({ t: 'warpOffer', pid: p.id });
+      s.phase = 'target';
+      s.pending = { kind: 'target', target: 'warpWho', actor: p.id, options: others, optional: true, resume: 'landing' };
+      return;
+    }
     case 'land':
       landProperty(env, p, tile);
       return;
@@ -864,7 +885,7 @@ function finishLanding(env) {
   const p = currentPlayer(s);
   if (p.bankrupt) { nextTurn(env); return; }
   const t = s.turn;
-  const jailed = p.jailTurns > 0 && p.pos === JAIL_TILE;
+  const jailed = (p.jailTurns > 0 && p.pos === JAIL_TILE) || (p.bhTurns > 0 && p.pos === BLACKHOLE_TILE);
   let extra = null;
   if (!jailed) {
     if (t.lastDouble) extra = 'double';
@@ -1042,6 +1063,86 @@ function jailFail(env, p) {
   s.turn.canBuild = false;
   s.phase = 'act';
   s.pending = { kind: 'act', actor: p.id };
+}
+
+// ───────────────────────── 블랙홀 ─────────────────────────
+// 멈추면 3턴 동안 갇힌다. 내 차례마다 주사위 2개를 굴려 더블이면 탈출(나온 수만큼 이동).
+// 탈출할 때의 더블은 '한 번 더 굴리기'를 주지 않는다.
+
+function trapInBlackHole(env, p) {
+  const { s, ev } = env;
+  p.bhTurns = E.blackHoleTurns;
+  p.jailTurns = 0;
+  p.danuriReady = false;
+  ev.push({ t: 'blackHole', pid: p.id, turns: p.bhTurns });
+  log(env, `${p.name}: 블랙홀에 빨려 들어감 (${p.bhTurns}턴 동안 못 움직임)`);
+  if (s.turn && s.turn.pid === p.id) {
+    s.turn.lastDouble = false;
+    s.turn.cometPending = false;
+  }
+}
+
+function handleBlackHole(env, p) {
+  const { s, ev } = env;
+  if (s.phase !== 'blackHole') return fail(env, '블랙홀 단계가 아님');
+  const d1 = d6(env);
+  const d2 = d6(env);
+  const ok = d1 === d2;
+  s.pending = null;
+  s.turn.rolled = true;
+  ev.push({ t: 'dice', pid: p.id, dice: [d1, d2], double: ok, dir: 1, notes: ['blackhole'], doubles: 0 });
+  if (ok) {
+    p.bhTurns = 0;
+    ev.push({ t: 'bhEscape', pid: p.id });
+    log(env, `${p.name}: 더블! 블랙홀 탈출 (${d1 + d2}칸 이동, 한 번 더 굴리기 없음)`);
+    moveSteps(env, p, d1 + d2, 1);
+    landOn(env);
+    return true;
+  }
+  p.bhTurns -= 1;
+  ev.push({ t: 'bhStay', pid: p.id, left: p.bhTurns });
+  log(env, p.bhTurns > 0 ? `${p.name}: 블랙홀 탈출 실패 (남은 ${p.bhTurns}턴)` : `${p.name}: 블랙홀 탈출 실패 · 다음 차례부터 움직일 수 있어요`);
+  s.turn.extraRoll = null;
+  s.turn.canBuild = false;
+  s.phase = 'act';
+  s.pending = { kind: 'act', actor: p.id };
+  return true;
+}
+
+// ───────────────────────── 타임 워프 ─────────────────────────
+// 다른 사람 1명의 말을 원하는 칸으로 보낸다. 지구 기지 보급은 없다.
+// 도착한 칸이 남의 땅이면 그 자리에서 통행료를 내고, 블랙홀이면 갇힌다. 다른 칸은 말만 옮긴다.
+
+export function warpTargets(s, whoId) {
+  const who = playerById(s, whoId);
+  const out = [];
+  for (let i = 0; i < BOARD_SIZE; i++) if (i !== TIMEWARP_TILE && (!who || i !== who.pos)) out.push(i);
+  return out;
+}
+
+function warpPlayer(env, p, whoId, tile) {
+  const { s, ev } = env;
+  const q = playerById(s, whoId);
+  const from = q.pos;
+  q.pos = tile;
+  q.jailTurns = 0;
+  q.bhTurns = 0;
+  ev.push({ t: 'warp', pid: p.id, target: q.id, from, to: tile });
+  log(env, `${p.name}: 타임 워프로 ${q.name}을(를) ${TILES[tile].name}(으)로 보냄`);
+  const t = TILES[tile];
+  if (t.type === 'blackhole') {
+    trapInBlackHole(env, q);
+    return;
+  }
+  if (t.type !== 'land') return;
+  const st = s.tiles[tile];
+  if (!st.owner || st.owner === q.id) return;
+  const owner = playerById(s, st.owner);
+  const amount = tollFor(s, tile, null);
+  if (amount <= 0 || !owner || owner.bankrupt) return;
+  const paid = charge(env, q, amount, owner, `${t.name} 통행료`);
+  ev.push({ t: 'toll', pid: q.id, owner: owner.id, tile, amount: paid, warp: true });
+  log(env, `${q.name} → ${owner.name}: ${t.name} 통행료 ${paid}C (타임 워프)`);
 }
 
 // ───────────────────────── 우주 사건 카드 ─────────────────────────
@@ -1584,9 +1685,23 @@ function handleTarget(env) {
   const pend = s.pending;
   const p = playerById(s, pend.actor);
   const v = a.value;
-  if (!pend.options.includes(v)) return fail(env, '고를 수 없는 대상');
   const resume = pend.resume;
+  if (v == null && pend.optional) {
+    s.pending = null;
+    ev.push({ t: 'targetSkip', pid: p.id, target: pend.target });
+    log(env, `${p.name}: 타임 워프를 쓰지 않음`);
+    doResume(env, resume);
+    return true;
+  }
+  if (!pend.options.includes(v)) return fail(env, '고를 수 없는 대상');
   switch (pend.target) {
+    case 'warpWho':
+      s.pending = { kind: 'target', target: 'warpWhere', actor: p.id, who: v, options: warpTargets(s, v), optional: true, resume };
+      return true;
+    case 'warpWhere':
+      s.pending = null;
+      warpPlayer(env, p, pend.who, v);
+      break;
     case 'freeRover':
       s.pending = null;
       upgradeFree(env, p, v, 1);

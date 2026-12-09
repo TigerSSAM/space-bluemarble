@@ -1,5 +1,5 @@
 // 게임 화면 표시: 위쪽 막대, 플레이어 패널, 사건 기록, 행동 버튼, 칸 정보, 알림
-import { TILES, GROUPS, MOON_PHASES, SUN_STAGES, PLAYER_COLORS, CORNER_TEXT, TILE_TYPE_NAMES, ECONOMY } from '../data/board.js';
+import { TILES, GROUPS, MOON_PHASES, SUN_STAGES, PLAYER_COLORS, TILE_TEXT, TILE_TYPE_NAMES, ECONOMY } from '../data/board.js';
 import { findMissionCard, ZODIAC } from '../data/cards.js';
 import { tollText, buildCost, BUILDING_NAMES, buildingKind, totalAssets, landsOf, playerById } from '../game/rules.js';
 
@@ -138,6 +138,7 @@ export class Hud {
       }).join('');
       const flags = [];
       if (p.jailTurns > 0) flags.push(`📡 통신 두절(${p.jailTurns}턴)`);
+      if (p.bhTurns > 0) flags.push(`🕳️ 블랙홀(${p.bhTurns}턴)`);
       if (p.oneDie) flags.push('🌀 다음 턴 주사위 1개');
       if (p.reverse) flags.push('↩️ 다음 턴 거꾸로');
       if (p.magStorm) flags.push('🧲 다음 턴 방향 동전');
@@ -249,11 +250,7 @@ export class Hud {
           <dt>교과서</dt><dd>${esc(t.basis)} (${esc(t.page)}쪽)</dd>
         </dl>`;
     } else {
-      const desc = CORNER_TEXT[id] || {
-        mission: '잠긴 카드 3장(★, ★★, ★★★) 중 하나를 골라 퀴즈를 맞히면 카드가 열립니다.',
-        event: '퀴즈 없이 우주 사건 카드를 바로 뒤집습니다.',
-        observatory: '7-2 단원 문제(난이도 2∼3)를 맞히면 황도 12궁 별자리 카드 1장을 받습니다. 별자리 카드 1장은 통행료 1회 면제, 서로 다른 3장은 +300C.',
-      }[t.type] || '';
+      const desc = TILE_TEXT[t.type] || '';
       html += `<h4>${esc(t.name)}</h4><dl><dt>종류</dt><dd>${TILE_TYPE_NAMES[t.type]}</dd><dt>설명</dt><dd>${esc(desc)}</dd></dl>`;
     }
     box.innerHTML = html;

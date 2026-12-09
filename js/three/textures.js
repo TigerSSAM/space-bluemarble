@@ -258,6 +258,8 @@ const TYPE_STYLE = {
   jail: { bg1: '#3a0d14', bg2: '#6e1825', band: '#ff7a8a' },
   fund: { bg1: '#3a2c05', bg2: '#6e5208', band: '#ffd24a' },
   danuri: { bg1: '#0c2a44', bg2: '#15507d', band: '#7cd0ff' },
+  blackhole: { bg1: '#020106', bg2: '#22093d', band: '#c08cff' },
+  timewarp: { bg1: '#04282b', bg2: '#0b5a63', band: '#5ff0e0' },
 };
 
 // 칸 윗면 그림(256×256). 캔버스 위쪽 = 화면에서 먼 쪽, 아래쪽 = 가까운 쪽
@@ -301,7 +303,7 @@ export function tileTexture(tile) {
     ctx.font = `bold 22px ${FONT}`;
     ctx.fillText(`땅값 ${tile.price}C`, s / 2, 226);
   } else {
-    const icon = { start: '🚀', jail: '📡', fund: '💰', danuri: '🛰️', mission: '🔒', event: '☄️', observatory: '🔭' }[tile.type];
+    const icon = { start: '🚀', jail: '📡', fund: '💰', danuri: '🛰️', mission: '🔒', event: '☄️', observatory: '🔭', blackhole: '🕳️', timewarp: '⏳' }[tile.type];
     const lines = {
       start: ['지구 기지', '출발 +200C'],
       jail: ['통신 두절', '구역'],
@@ -310,6 +312,8 @@ export function tileTexture(tile) {
       mission: ['미션 카드', '퀴즈 칸'],
       event: ['우주 사건', '카드'],
       observatory: ['별자리', '관측소'],
+      blackhole: ['블랙홀', '3턴 갇힘'],
+      timewarp: ['타임 워프', '상대 말 보내기'],
     }[tile.type] || [tile.name, ''];
     ctx.font = `64px ${FONT}`;
     ctx.fillText(icon, s / 2, 82);

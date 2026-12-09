@@ -407,6 +407,45 @@ export class BoardView {
       glow.position.y = 1.1;
       deco.add(glow);
       this.spinners.push({ obj: card, axis: 'y', speed: 0.9 });
+    } else if (t.type === 'blackhole') {
+      // 검은 구 + 빛나는 강착 원반(기울어진 고리 두 겹) + 보랏빛 번짐
+      const hole = new THREE.Group();
+      hole.position.y = 1.05;
+      deco.add(hole);
+      const core = new THREE.Mesh(new THREE.SphereGeometry(0.34, 32, 16), new THREE.MeshBasicMaterial({ color: 0x000000 }));
+      hole.add(core);
+      const halo = glowSprite('rgba(170,110,255,1)', 2.1);
+      hole.add(halo);
+      const disk = new THREE.Group();
+      disk.rotation.x = Math.PI / 2 - 0.35;
+      hole.add(disk);
+      for (const [r1, r2, color, op] of [[0.42, 0.78, 0xffa64d, 0.85], [0.78, 1.0, 0xb06bff, 0.5]]) {
+        const ring = new THREE.Mesh(
+          new THREE.RingGeometry(r1, r2, 48, 1),
+          new THREE.MeshBasicMaterial({ color, transparent: true, opacity: op, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }),
+        );
+        disk.add(ring);
+      }
+      this.spinners.push({ obj: disk, axis: 'y', speed: 1.4 });
+      this.blackHoleDisk = disk;
+    } else if (t.type === 'timewarp') {
+      // 서로 다른 방향으로 도는 고리 세 개와 모래시계 빛
+      const warp = new THREE.Group();
+      warp.position.y = 1.05;
+      deco.add(warp);
+      const mat = (c) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false });
+      const rings = [[0.62, 0x5ff0e0, { x: 0.9, y: 0.4, z: 0 }], [0.5, 0x7aa2ff, { x: 0, y: 1.1, z: 0.6 }], [0.38, 0xc4a5ff, { x: 0.5, y: 0, z: 1.3 }]];
+      for (const [r, c, spin] of rings) {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(r, 0.035, 8, 48), mat(c));
+        ring.userData.spin = spin;
+        warp.add(ring);
+        this.spinners.push({ obj: ring, axis: 'xyz' });
+      }
+      const glass = textSprite('⏳', { color: '#ffffff', bg: 'rgba(0,0,0,0)', size: 72, w: 128, h: 128 });
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glass, transparent: true, depthWrite: false }));
+      sp.scale.set(0.55, 0.55, 1);
+      warp.add(sp);
+      warp.add(glowSprite('rgba(95,240,224,1)', 1.5));
     } else if (t.type === 'observatory') {
       const dome = new THREE.Mesh(new THREE.SphereGeometry(0.45, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xe8e8f0, metalness: 0.3 }));
       deco.add(dome);
@@ -646,6 +685,13 @@ export class BoardView {
     noSignal.name = 'noSignal';
     noSignal.renderOrder = 21;
     g.add(noSignal);
+    const trapped = new THREE.Sprite(new THREE.SpriteMaterial({ map: textSprite('🕳️ 블랙홀', { color: '#e2ccff', bg: 'rgba(30,0,60,0.85)', size: 38, w: 320, h: 72 }), depthTest: false, transparent: true }));
+    trapped.scale.set(1.2, 0.27, 1);
+    trapped.position.y = 1.55;
+    trapped.visible = false;
+    trapped.name = 'trapped';
+    trapped.renderOrder = 21;
+    g.add(trapped);
     g.userData.seat = seat;
     return g;
   }
@@ -737,6 +783,52 @@ export class BoardView {
     const ns = g.getObjectByName('noSignal');
     ns.userData.on = on;
     ns.visible = on;
+  }
+
+  // 블랙홀에 갇힌 말 표시
+  setTrapped(pid, on) {
+    const g = this.pieces[pid];
+    if (!g) return;
+    const tr = g.getObjectByName('trapped');
+    if (tr) tr.visible = on;
+  }
+
+  // 블랙홀로 빨려 들어가는 연출: 칸 위에서 빙글빙글 돌며 작아졌다가 돌아온다
+  async swallowPiece(pid, tileId) {
+    const g = this.pieces[pid];
+    if (!g) return;
+    const center = tileCenter(tileId).add(new THREE.Vector3(0, 1.0, -0.35));
+    const start = g.position.clone();
+    const end = this.slotPos(tileId, this.pieceSeat[pid]);
+    this.followTo(center, 1.0);
+    await anim.tween(1.1, (t) => {
+      const a = t * Math.PI * 5;
+      const r = (1 - t) * start.distanceTo(center) * 0.6 + 0.05;
+      g.position.set(center.x + Math.cos(a) * r, lerp(start.y, center.y, t), center.z + Math.sin(a) * r);
+      g.rotation.y = a;
+      g.scale.setScalar(Math.max(0.05, 1 - t * 0.95));
+    }, ease.inOutCubic);
+    if (this.blackHoleDisk) this.effects.burst(center, '#c08cff', 50, 0.25);
+    g.position.copy(end);
+    g.rotation.set(0, 0, 0);
+    await anim.tween(0.35, (t) => g.scale.setScalar(0.05 + t * 0.95));
+    g.scale.setScalar(1);
+  }
+
+  // 타임 워프: 사라졌다가 다른 칸에서 나타난다
+  async warpPiece(pid, toTile) {
+    const g = this.pieces[pid];
+    if (!g) return;
+    const from = g.position.clone();
+    this.effects.burst(from.clone().add(new THREE.Vector3(0, 0.5, 0)), '#5ff0e0', 50, 0.25);
+    await anim.tween(0.45, (t) => { g.scale.setScalar(Math.max(0.02, 1 - t)); g.rotation.y = t * 8; });
+    const to = this.slotPos(toTile, this.pieceSeat[pid]);
+    g.position.copy(to);
+    this.followTo(to, 0.8);
+    this.effects.burst(to.clone().add(new THREE.Vector3(0, 0.5, 0)), '#5ff0e0', 50, 0.25);
+    await anim.tween(0.45, (t) => { g.scale.setScalar(0.02 + t * 0.98); g.rotation.y = (1 - t) * 8; });
+    g.scale.setScalar(1);
+    g.rotation.set(0, 0, 0);
   }
 
   // ───────────── 주인과 건물 ─────────────
@@ -1037,6 +1129,8 @@ export class BoardView {
       if (g.position.distanceTo(want) > 0.05) g.position.copy(want);
       g.rotation.set(0, 0, 0);
       this.setNoSignal(p.id, p.jailTurns > 0);
+      this.setTrapped(p.id, (p.bhTurns || 0) > 0);
+      g.scale.setScalar(1);
     }
     s.tiles.forEach((st, i) => {
       if (!st) return;

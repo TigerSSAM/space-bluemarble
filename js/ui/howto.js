@@ -69,4 +69,23 @@ export const HOWTO_PAGES = [
       '통신 두절 구역: 최대 2턴. 더블, 탈출 퀴즈, 복구비 100C 중 하나로 탈출해요.',
     ],
   },
+  {
+    title: '6. 블랙홀과 타임 워프',
+    svg: `<svg viewBox="0 0 260 240">
+      <g transform="translate(70,95)"><ellipse rx="56" ry="17" fill="none" stroke="#b06bff" stroke-width="7" opacity=".55"/><ellipse rx="44" ry="13" fill="none" stroke="#ffa64d" stroke-width="7"/><circle r="26" fill="#000" stroke="#c08cff" stroke-width="2"/></g>
+      <text x="70" y="160" fill="#e2ccff" font-size="15" font-weight="bold" text-anchor="middle">블랙홀</text>
+      <text x="70" y="182" fill="#9aa6cf" font-size="12" text-anchor="middle">3턴 동안 정지</text>
+      <text x="70" y="200" fill="#ffd166" font-size="12" text-anchor="middle">더블이면 탈출!</text>
+      <g transform="translate(192,95)" fill="none" stroke-width="3"><ellipse rx="38" ry="14" stroke="#5ff0e0" transform="rotate(25)"/><ellipse rx="32" ry="12" stroke="#7aa2ff" transform="rotate(-35)"/><ellipse rx="24" ry="24" stroke="#c4a5ff"/></g>
+      <text x="192" y="104" font-size="26" text-anchor="middle">⏳</text>
+      <text x="192" y="160" fill="#c8fff7" font-size="15" font-weight="bold" text-anchor="middle">타임 워프</text>
+      <text x="192" y="182" fill="#9aa6cf" font-size="12" text-anchor="middle">상대 말 보내기</text>
+      <text x="192" y="200" fill="#ffd166" font-size="12" text-anchor="middle">보급은 없어요</text></svg>`,
+    items: [
+      '🕳️ 블랙홀(지구 기지의 맞은편 모서리): 멈추면 3턴 동안 움직이지 못해요.',
+      '내 차례마다 주사위 2개를 굴려 같은 수(더블)가 나오면 탈출해 나온 수만큼 이동해요. 이때는 더블이어도 한 번 더 굴리지 않아요.',
+      '⏳ 타임 워프(블랙홀 다음 모서리): 다른 사람 1명의 말을 원하는 칸으로 보내요. 지구 기지를 지나가도 보급(200C)은 없어요.',
+      '내가 건물을 높이 지은 땅으로 보내면 그 자리에서 통행료를 내야 해요! 블랙홀로 보내면 3턴 동안 갇혀요.',
+    ],
+  },
 ];

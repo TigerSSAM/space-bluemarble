@@ -8,12 +8,12 @@ import { normalizeStudy } from '../data/study.js';
 state = {
   version, seq,
   settings: { rounds, negotiation, study: { mode, seconds, once } },
-  phase: setup | roll | adjust | buy | toll | act | quiz | study | missionPick | jail
+  phase: setup | roll | adjust | buy | toll | act | quiz | study | missionPick | jail | blackHole
          | danuriBoard | danuriPick | target | discard | gameover,
   pending: { kind, actor, ... } | null,     // 지금 누가 무엇을 골라야 하는지
   round, turnIndex,
   players: [{ id, name, seat, color, isAI, aiLevel, cash, pos, bankrupt,
-              jailTurns, zodiac: [별자리 번호], cards: [보관 카드 key],
+              jailTurns, bhTurns, zodiac: [별자리 번호], cards: [보관 카드 key],
               bonusRoll, oneDie, reverse, magStorm, danuriReady,
               stats: { asked, correct }, wrong: [문제 번호], studied: [천체 설명을 본 칸] }],
   tiles: [{ owner, level } | null],          // 땅 칸만 객체
@@ -52,6 +52,7 @@ export function createInitialState({ players, settings = {} }) {
       pos: 0,
       bankrupt: false,
       jailTurns: 0,
+      bhTurns: 0,
       zodiac: [],
       cards: [],
       bonusRoll: 0,

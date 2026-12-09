@@ -243,7 +243,11 @@ export class Presenter {
         const sum = ev.dice.reduce((a, c) => a + c, 0);
         let txt = ev.dice.length === 1 ? `🎲 ${ev.dice[0]}` : `🎲 ${ev.dice[0]} + ${ev.dice[1]} = ${sum}`;
         let small = '';
-        if (ev.double) small = ev.notes && ev.notes.includes('jail') ? '더블! 통신 복구' : `더블! (${ev.doubles}번째)`;
+        if (ev.double) {
+          if (ev.notes && ev.notes.includes('jail')) small = '더블! 통신 복구';
+          else if (ev.notes && ev.notes.includes('blackhole')) small = '더블! 블랙홀 탈출 (한 번 더 굴리기는 없어요)';
+          else small = `더블! (${ev.doubles}번째)`;
+        } else if (ev.notes && ev.notes.includes('blackhole')) small = '더블이 아니에요 — 탈출 실패';
         if (ev.notes && ev.notes.includes('jupiter')) small = '대적점 소용돌이: 주사위 1개';
         if (ev.dir < 0) small += (small ? ' · ' : '') + '거꾸로 이동';
         H.banner(`${txt}${small ? `<small>${small}</small>` : ''}`, 1300);
@@ -503,6 +507,48 @@ export class Presenter {
         await sleep(900);
         break;
 
+      case 'blackHole':
+        sfx.whoosh();
+        H.flash('dim', 900);
+        await b.swallowPiece(ev.pid, 12);
+        b.setTrapped(ev.pid, true);
+        H.banner(`🕳️ ${esc(name(ev.pid))}<small>블랙홀에 빨려 들어갔어요! ${ev.turns}턴 동안 못 움직여요 (더블이면 탈출)</small>`, 1800);
+        await sleep(1000);
+        break;
+
+      case 'bhEscape':
+        b.setTrapped(ev.pid, false);
+        H.banner('🚀 블랙홀 탈출!<small>나온 수만큼 이동해요 (한 번 더 굴리기는 없어요)</small>', 1400);
+        sfx.correct();
+        await sleep(700);
+        break;
+
+      case 'bhStay':
+        H.toast(ev.left > 0 ? `🕳️ 블랙홀 탈출 실패 · 남은 ${ev.left}턴` : '🕳️ 탈출 실패 · 다음 차례부터 움직일 수 있어요');
+        sfx.wrong();
+        await sleep(500);
+        break;
+
+      case 'warpOffer':
+        sfx.whoosh();
+        H.banner('⏳ 타임 워프!<small>다른 사람 1명의 말을 원하는 칸으로 보낼 수 있어요</small>', 1400);
+        await sleep(600);
+        break;
+
+      case 'warp':
+        sfx.whoosh();
+        b.setNoSignal(ev.target, false);
+        b.setTrapped(ev.target, false);
+        H.toast(`⏳ ${name(ev.pid)}: ${name(ev.target)}을(를) ${TILES[ev.to].name}(으)로 보냈어요 (보급 없음)`);
+        await b.warpPiece(ev.target, ev.to);
+        await sleep(300);
+        break;
+
+      case 'targetSkip':
+        H.toast(`${name(ev.pid)}: 타임 워프를 쓰지 않았어요`);
+        await sleep(300);
+        break;
+
       case 'jailEscape':
         b.setNoSignal(ev.pid, false);
         H.banner(`📶 통신 복구!<small>${{ double: '더블', quiz: '탈출 퀴즈 정답', pay: '복구비 100C' }[ev.how]}</small>`, 1300);
@@ -756,9 +802,11 @@ export class Presenter {
         roll: '주사위를 굴리는 중', act: '행동을 고르는 중', buy: '땅을 살지 고르는 중', toll: '통행료를 어떻게 낼지 고르는 중',
         jail: '통신 두절 탈출 방법을 고르는 중', danuriBoard: '다누리 탑승을 고르는 중', danuriPick: '갈 칸을 고르는 중',
         adjust: '궤도 수정을 고르는 중', missionPick: '미션 카드를 고르는 중', target: '대상을 고르는 중', discard: '버릴 카드를 고르는 중',
+        blackHole: '블랙홀 탈출 주사위를 굴리는 중',
       }[need.kind] || '생각하는 중';
+      const warpLabel = s.pending && { warpWho: '타임 워프로 보낼 사람을 고르는 중', warpWhere: '타임 워프로 보낼 칸을 고르는 중' }[s.pending.target];
       const actor = need.actors[0];
-      H.setStatus(`⏳ ${pname(s, actor)} — ${label}…`);
+      H.setStatus(`⏳ ${pname(s, actor)} — ${warpLabel || label}…`);
       if (need.kind === 'missionPick' && $('mission').hidden) this.mission.show(false);
       return;
     }
@@ -804,6 +852,12 @@ export class Presenter {
         H.prompt(`💸 ${esc(t.name)} 통행료 ${pend.amount}C${coin}`, `주인: ${esc(pname(s, pend.owner))}${s.settings.negotiation ? ' · 협상 퀴즈: 맞히면 절반, 틀리면 전액 + 절반을 기금에' : ''}`, btns);
         break;
       }
+
+      case 'blackHole':
+        H.prompt('🕳️ 블랙홀', `남은 ${me.bhTurns}턴 · 주사위 2개가 같은 수(더블)면 탈출해요. 탈출할 때는 한 번 더 굴리기가 없어요`, [
+          { label: '🎲 탈출 주사위 굴리기', primary: true, onClick: () => this.send({ type: 'bhRoll' }) },
+        ]);
+        break;
 
       case 'jail': {
         const lvl = s.sunStage === 2 ? 2 : 1;
@@ -887,6 +941,30 @@ export class Presenter {
           onClick: () => this.send({ type: 'target', value: pid }),
         })));
         break;
+      case 'warpWho':
+        H.prompt('⏳ 타임 워프 (1/2)', '말을 보낼 사람을 고르세요. 지구 기지 보급은 없어요', [
+          ...pend.options.map((pid) => {
+            const o = playerById(s, pid);
+            return { label: `${chip(o.seat)} ${esc(o.name)} (${esc(TILES[o.pos].name)})`, onClick: () => this.send({ type: 'target', value: pid }) };
+          }),
+          { label: '쓰지 않기', onClick: () => this.send({ type: 'target', value: null }) },
+        ]);
+        break;
+      case 'warpWhere': {
+        const who = playerById(s, pend.who);
+        // 내 땅은 통행료와 함께 버튼으로, 나머지는 보드에서 클릭
+        const mine = pend.options.filter((i) => s.tiles[i] && s.tiles[i].owner === me.id)
+          .map((i) => ({ i, toll: tollFor(s, i, null) }))
+          .sort((x, y) => y.toll - x.toll);
+        const btns = mine.map(({ i, toll }) => ({ label: `${esc(TILES[i].name)} (통행료 ${toll}C)`, primary: false, onClick: () => this.send({ type: 'target', value: i }) }));
+        if (btns.length) btns[0].primary = true;
+        if (pend.options.includes(12)) btns.push({ label: '🕳️ 블랙홀 (3턴 갇힘)', onClick: () => this.send({ type: 'target', value: 12 }) });
+        btns.push({ label: '쓰지 않기', onClick: () => this.send({ type: 'target', value: null }) });
+        H.prompt('⏳ 타임 워프 (2/2)', `${esc(who.name)}을(를) 보낼 칸을 고르세요 (보드에서 칸을 클릭해도 돼요). 남의 땅이면 그 자리에서 통행료를 내요`, btns);
+        this.board.highlightTiles(pend.options);
+        this.targetMode = { kind: 'tile', ids: pend.options };
+        break;
+      }
       case 'swapMine':
         H.prompt('🔄 행성 교환 협정 (1/2)', '내줄 내 땅을 고르세요', pend.options.map(tileBtn));
         this.board.highlightTiles(pend.options);
