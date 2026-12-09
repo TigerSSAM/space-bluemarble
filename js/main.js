@@ -868,6 +868,7 @@ $('le-save').onclick = async () => {
       id = await teacher.create(name, s);
       copyText(studentUrl(id), '학생용 링크를 만들고 복사했어요. 학생들에게 붙여 넣어 나눠 주세요');
     }
+    $('le-error').textContent = '';
     $('link-editor').hidden = true;
     await refreshLinkList(id);
   } catch (e) {
