@@ -57,6 +57,11 @@ async function boot() {
   return FB;
 }
 
+// 학생용 링크 관리(links.js)도 같은 Firebase 연결을 쓴다
+export async function getFirebase() {
+  return boot();
+}
+
 function r(path) {
   return FB.ref(FB.db, path);
 }

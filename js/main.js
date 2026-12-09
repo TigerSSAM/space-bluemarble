@@ -12,6 +12,7 @@ import { totalAssets, playerById } from './game/rules.js';
 import { DEFAULT_QUESTIONS } from './data/questions.js';
 import { ECONOMY, PLAYER_COLORS, AI_LEVELS } from './data/board.js';
 import { createRoom, joinRoom, hasFirebaseConfig } from './net/room.js';
+import { linkParam, isValidLinkId, fetchLink, cachedLink, forgetLink, studentUrl, describeLink, normalizeLinkSettings, teacher, formatKey, cleanKey } from './net/links.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -42,12 +43,30 @@ function saveSettings() {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 }
 
+// ───────────────────────── 학생용 링크 ─────────────────────────
+// 주소에 ?c=링크ID 가 있으면 학생 화면: 설정이 없고 선생님이 정한 설정으로만 게임한다
+const LINK_ID = linkParam();
+const studentMode = LINK_ID !== null;
+let link = null;                                   // { id, name, settings }
+let linkState = studentMode ? 'loading' : 'teacher'; // teacher | loading | ok | gone | error
+let linkError = '';
+
+// 게임에 쓰는 설정(학생 화면이면 선생님 링크 설정)
+function cfg() {
+  if (link) return { csvUrl: link.settings.csvUrl, rounds: link.settings.rounds, negotiation: link.settings.negotiation };
+  return { csvUrl: settings.csvUrl, rounds: settings.rounds, negotiation: settings.negotiation };
+}
+function applyLight() {
+  board.setLight(settings.light || !!(link && link.settings.light));
+}
+
 // ───────────────────────── 기본 화면 ─────────────────────────
 
 const board = new BoardView($('scene'));
 const hud = new Hud();
 const presenter = new Presenter({ board, hud });
-board.setLight(settings.light);
+applyLight();
+$('btn-settings').hidden = studentMode;
 board.setAutoRotate(true);
 sfx.setVolumes(settings.sfxVol, settings.bgmVol);
 sfx.setMuted(settings.muted);
@@ -71,9 +90,11 @@ window.addEventListener('keydown', unlockAudio, { once: false, capture: true });
 
 const SCREENS = ['title', 'solo', 'create', 'join', 'lobby', 'howto', 'settings', 'end'];
 function go(name) {
+  if (name === 'settings' && studentMode) name = 'title';
   currentScreen = name;
   for (const s of SCREENS) $(`screen-${s}`).hidden = s !== name;
   if (name === 'title') {
+    renderTitleMode();
     renderBest();
     hud.show(false);
     board.setAutoRotate(true);
@@ -88,7 +109,10 @@ function go(name) {
     // 새로고침했으면 이 탭에서 마지막으로 들어갔던 방 코드를 미리 채운다
     const last = sessionStorage.getItem(LAST_ROOM_KEY);
     if (name === 'join' && last && !$('join-code').value) $('join-code').value = last;
-    setSeg('solo-rounds', String(settings.rounds));
+    setSeg('solo-rounds', String(cfg().rounds));
+    $('solo-rounds-field').hidden = !!link;
+    $('solo-fixed').hidden = !link;
+    if (link) $('solo-fixed').textContent = `🔒 ${link.settings.rounds}라운드 · ${link.settings.csvUrl ? '선생님이 고른 문제' : '기본 문제'} — 선생님이 정했어요`;
   }
 }
 
@@ -123,8 +147,31 @@ document.querySelectorAll('.seg').forEach((seg) => {
 
 function showModal(text) {
   $('modal-text').innerText = text;
+  $('modal-ok').textContent = '확인';
+  $('modal-cancel').hidden = true;
   $('modal').hidden = false;
   return new Promise((res) => { $('modal-ok').onclick = () => { $('modal').hidden = true; res(); }; });
+}
+
+function confirmModal(text, okLabel = '확인') {
+  $('modal-text').innerText = text;
+  $('modal-ok').textContent = okLabel;
+  $('modal-cancel').hidden = false;
+  $('modal').hidden = false;
+  return new Promise((res) => {
+    const done = (v) => { $('modal').hidden = true; $('modal-cancel').hidden = true; $('modal-ok').textContent = '확인'; res(v); };
+    $('modal-ok').onclick = () => done(true);
+    $('modal-cancel').onclick = () => done(false);
+  });
+}
+
+async function copyText(text, okMsg) {
+  try {
+    await navigator.clipboard.writeText(text);
+    hud.toast(okMsg);
+  } catch (e) {
+    hud.toast('복사하지 못했어요. 주소를 직접 선택해 복사해 주세요');
+  }
 }
 
 function cleanName(v) {
@@ -139,11 +186,11 @@ function renderBest() {
 
 // ───────────────────────── 문제 불러오기 ─────────────────────────
 
-async function getQuestions() {
-  if (!settings.csvUrl) return DEFAULT_QUESTIONS;
+async function getQuestions(csvUrl = cfg().csvUrl) {
+  if (!csvUrl) return DEFAULT_QUESTIONS;
   hud.toast('구글 시트 문제를 불러오는 중…');
   try {
-    const qs = await loadSheet(settings.csvUrl);
+    const qs = await loadSheet(csvUrl);
     hud.toast(`구글 시트 문제 ${qs.length}개를 불러왔어요`);
     return qs;
   } catch (e) {
@@ -181,11 +228,17 @@ $('solo-start').onclick = async () => {
 };
 
 async function startSolo(opt) {
+  $('solo-start').disabled = true;
+  const ok = await checkLinkBeforePlay('solo');
+  $('solo-start').disabled = false;
+  if (!ok) return;
+  const c = cfg();
+  const rounds = link ? c.rounds : opt.rounds;
   const questions = await getQuestions();
   const players = [{ id: 'p0', name: opt.name, isAI: false }];
   for (let i = 1; i <= opt.aiCount; i++) players.push({ id: `p${i}`, name: `컴퓨터${i}`, isAI: true, aiLevel: opt.level });
   if (session) session.destroy();
-  session = new LocalSession({ players, gameSettings: { rounds: opt.rounds, negotiation: settings.negotiation }, questions });
+  session = new LocalSession({ players, gameSettings: { rounds, negotiation: c.negotiation }, questions });
   session.mode = 'solo';
   enterGame(session, 'p0');
   session.start();
@@ -289,6 +342,9 @@ function fillSettingsForm() {
   $('set-light').checked = settings.light;
   $('set-light-hint').textContent = reducedMotion ? '운영체제의 "동작 줄이기"가 켜져 있어 가벼운 모드로 시작했어요.' : '';
   $('set-csv-status').textContent = '';
+  // 학생용 링크 관리는 첫 화면에서 연 설정에서만(게임 중에는 숨김)
+  $('set-links').hidden = settingsReturn === 'game';
+  if (settingsReturn !== 'game') refreshLinkList();
 }
 $('set-sfx').oninput = () => { settings.sfxVol = Number($('set-sfx').value); sfx.setVolumes(settings.sfxVol, settings.bgmVol); sfx.coin(); };
 $('set-bgm').oninput = () => { settings.bgmVol = Number($('set-bgm').value); sfx.setVolumes(settings.sfxVol, settings.bgmVol); };
@@ -306,11 +362,14 @@ $('set-csv-test').onclick = async () => {
     $('set-csv-status').textContent = `❌ ${e.message} → 기본 문제를 씁니다`;
   }
 };
-$('set-close').onclick = () => {
+function saveSettingsForm() {
   settings.csvUrl = $('set-csv').value.trim();
   settings.rounds = Number(segValue('set-rounds') || settings.rounds);
   settings.negotiation = $('set-negotiation').checked;
   saveSettings();
+}
+$('set-close').onclick = () => {
+  saveSettingsForm();
   if (settingsReturn === 'game') {
     $('screen-settings').hidden = true;
     currentScreen = 'game';
@@ -392,13 +451,24 @@ class ClientSession {
   destroy() { this.room.unsubEvents(); }
 }
 
+// 방 설정. 학생용 링크로 만든 방(locked)은 라운드 수·협상 퀴즈를 바꿀 수 없다.
+// csvUrl(문제)도 방에 적어 두어 방장이 바뀌어도 같은 문제를 쓴다
 function lobbySettings() {
-  return {
-    rounds: Number(segValue('lobby-rounds') || settings.rounds),
-    negotiation: $('lobby-negotiation').checked,
+  const st = (room && room.meta && room.meta.settings) || {};
+  const locked = !!st.locked;
+  const out = {
+    rounds: locked ? st.rounds : Number(segValue('lobby-rounds') || cfg().rounds),
+    negotiation: locked ? st.negotiation !== false : $('lobby-negotiation').checked,
     fillAI: $('lobby-fill-ai').checked,
     aiLevel: segValue('lobby-ai-level') || 'normal',
   };
+  if (locked) out.locked = true;
+  if (st.csvUrl) out.csvUrl = st.csvUrl;
+  return out;
+}
+
+function roomCsvUrl() {
+  return (room && room.meta && room.meta.settings && room.meta.settings.csvUrl) || '';
 }
 
 function wireRoom(r) {
@@ -438,8 +508,13 @@ $('create-go').onclick = async () => {
   localStorage.setItem(NAME_KEY, name);
   $('create-go').disabled = true;
   $('create-error').textContent = '방을 만드는 중…';
+  if (!(await checkLinkBeforePlay('online'))) { $('create-go').disabled = false; return; }
   try {
-    const r = await createRoom(name, { rounds: settings.rounds, negotiation: settings.negotiation, fillAI: false, aiLevel: 'normal' });
+    const c = cfg();
+    const st = { rounds: c.rounds, negotiation: c.negotiation, fillAI: false, aiLevel: 'normal' };
+    if (link) st.locked = true;
+    if (c.csvUrl) st.csvUrl = c.csvUrl;
+    const r = await createRoom(name, st);
     wireRoom(r);
     $('create-error').textContent = '';
     go('lobby');
@@ -459,6 +534,7 @@ $('join-go').onclick = async () => {
   localStorage.setItem(NAME_KEY, name);
   $('join-go').disabled = true;
   $('join-error').textContent = '들어가는 중…';
+  if (!(await checkLinkBeforePlay('online'))) { $('join-go').disabled = false; return; }
   try {
     const r = await joinRoom(code, name);
     wireRoom(r);
@@ -500,7 +576,13 @@ function renderLobby() {
     list.appendChild(li);
   }
   const host = room.isHost;
+  const locked = !!st.locked;
   $('lobby-host-opts').querySelectorAll('button, input').forEach((el) => { el.disabled = !host; });
+  $('lobby-lock').hidden = !locked;
+  if (locked) {
+    $('lobby-rounds').querySelectorAll('button').forEach((el) => { el.disabled = true; });
+    $('lobby-negotiation').disabled = true;
+  }
   if (!host || !document.activeElement || !$('lobby-host-opts').contains(document.activeElement)) {
     setSeg('lobby-rounds', String(st.rounds || 12));
     $('lobby-negotiation').checked = st.negotiation !== false;
@@ -530,7 +612,7 @@ $('lobby-start').onclick = async () => {
   if (!room || !room.isHost) return;
   $('lobby-start').disabled = true;
   const st = lobbySettings();
-  const questions = await getQuestions();
+  const questions = await getQuestions(st.csvUrl || '');
   // 자리 순서대로 플레이어를 모은다
   const bySeat = {};
   for (const [uid, p] of Object.entries(room.players)) if (room.seats[p.seat] === uid) bySeat[p.seat] = { uid, ...p };
@@ -571,7 +653,7 @@ async function becomeHost() {
   const state = await room.readState();
   if (!state) return;
   if (session) session.destroy();
-  const questions = await getQuestions();
+  const questions = await getQuestions(roomCsvUrl());
   session = new HostSession(room, null, null, questions, state);
   if (currentScreen !== 'game') enterGame(session, room.myPid);
   else {
@@ -583,10 +665,244 @@ async function becomeHost() {
   setTimeout(() => session.engine.onIdle(session.engine.state.version), 500);
 }
 
+// ───────────────────────── 학생 화면(학생용 링크) ─────────────────────────
+
+function renderTitleMode() {
+  const info = $('link-info');
+  const btn = (to) => document.querySelector(`#screen-title [data-go="${to}"]`);
+  if (!studentMode) { info.hidden = true; return; }
+  const ok = linkState === 'ok' && link;
+  btn('solo').hidden = !(ok && link.settings.solo);
+  btn('create').hidden = !(ok && link.settings.online);
+  btn('join').hidden = !(ok && link.settings.online);
+  btn('settings').hidden = true;
+  info.hidden = false;
+  if (linkState === 'loading') {
+    info.innerHTML = '선생님 설정을 불러오는 중…';
+  } else if (ok) {
+    const st = link.settings;
+    info.innerHTML = `📋 <b>${esc(link.name || '학생용 링크')}</b><br><span class="sub">${st.rounds}라운드 · ${st.csvUrl ? '선생님이 고른 문제' : '기본 문제'} · 통행료 협상 퀴즈 ${st.negotiation ? '켬' : '끔'}</span>`;
+  } else if (linkState === 'gone') {
+    info.innerHTML = '이 학생용 링크는 없거나 선생님이 지웠어요.<br><span class="sub">선생님께 새 링크를 받아 주세요.</span>';
+  } else {
+    info.innerHTML = `${esc(linkError)}<br><button class="btn small" id="link-retry">다시 시도</button>`;
+    $('link-retry').onclick = () => { linkState = 'loading'; renderTitleMode(); loadLink(); };
+  }
+}
+
+// 선생님 링크 설정을 (다시) 불러온다
+async function loadLink() {
+  if (!isValidLinkId(LINK_ID)) {
+    link = null; linkState = 'gone';
+  } else {
+    try {
+      const l = await fetchLink(LINK_ID);
+      if (l) { link = l; linkState = 'ok'; } else { link = null; linkState = 'gone'; forgetLink(LINK_ID); }
+    } catch (e) {
+      // 인터넷이 잠깐 불안정하면 지난번에 받은 설정으로 한다
+      const c = link || cachedLink(LINK_ID);
+      if (c) { link = c; linkState = 'ok'; } else { link = null; linkState = 'error'; linkError = e.message; }
+    }
+  }
+  applyLight();
+  if (currentScreen === 'title') renderTitleMode();
+}
+
+// 게임을 시작하기 직전에 링크가 아직 있는지, 그 놀이가 켜져 있는지 확인(선생님이 바꾼 설정도 이때 반영)
+async function checkLinkBeforePlay(kind) {
+  if (!studentMode) return true;
+  await loadLink();
+  let msg = '';
+  if (linkState === 'gone') msg = '이 학생용 링크는 선생님이 지웠어요.\n선생님께 새 링크를 받아 주세요.';
+  else if (linkState !== 'ok') msg = linkError;
+  else if (kind === 'solo' && !link.settings.solo) msg = '선생님이 혼자 하기를 꺼 두었어요.';
+  else if (kind === 'online' && !link.settings.online) msg = '선생님이 온라인 방을 꺼 두었어요.';
+  if (!msg) return true;
+  await showModal(msg);
+  go('title');
+  return false;
+}
+
+// ───────────────────────── 학생용 링크 관리(선생님) ─────────────────────────
+
+let teacherLinks = [];
+let editingLink = null; // null이면 새로 만들기
+
+function renderKey() {
+  const k = teacher.key();
+  $('link-key').textContent = k ? formatKey(k) : '(첫 링크를 만들면 생겨요)';
+  $('link-key-copy').disabled = !k;
+}
+
+async function refreshLinkList(highlight) {
+  renderKey();
+  if (!hasFirebaseConfig()) {
+    $('link-new').disabled = true;
+    $('link-status').textContent = 'Firebase 설정을 먼저 해야 학생용 링크를 만들 수 있어요 (README 1∼5단계).';
+    $('link-list').innerHTML = '';
+    return;
+  }
+  $('link-new').disabled = false;
+  if (!teacher.key()) {
+    teacherLinks = [];
+    $('link-status').textContent = '';
+    renderLinkList();
+    return;
+  }
+  $('link-status').textContent = '목록을 불러오는 중…';
+  try {
+    teacherLinks = await teacher.list();
+    $('link-status').textContent = '';
+  } catch (e) {
+    $('link-status').textContent = `❌ ${e.message}`;
+  }
+  renderLinkList(highlight);
+}
+
+function renderLinkList(highlight) {
+  const box = $('link-list');
+  if (!teacherLinks.length) {
+    box.innerHTML = '<li class="empty">아직 만든 학생용 링크가 없어요.</li>';
+    return;
+  }
+  box.innerHTML = teacherLinks.map((l) => `
+    <li class="link-item${l.id === highlight ? ' new' : ''}" data-id="${esc(l.id)}">
+      <div class="li-head"><b>${esc(l.name || '이름 없음')}</b><span class="muted">${esc(describeLink(l.settings))}</span></div>
+      <div class="li-url"><input readonly value="${esc(studentUrl(l.id))}" aria-label="학생용 링크 주소"></div>
+      <div class="li-btns">
+        <button class="btn small" data-act="copy">📋 링크 복사</button>
+        <button class="btn small" data-act="open">↗ 학생 화면 열어 보기</button>
+        <button class="btn small" data-act="edit">✏️ 설정 수정</button>
+        <button class="btn small danger" data-act="del">🗑️ 삭제</button>
+      </div>
+    </li>`).join('');
+  box.querySelectorAll('.li-url input').forEach((inp) => { inp.onfocus = () => inp.select(); });
+}
+
+$('link-list').addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-act]');
+  if (!b) return;
+  const id = b.closest('[data-id]').dataset.id;
+  const l = teacherLinks.find((x) => x.id === id);
+  if (!l) return;
+  sfx.click();
+  const act = b.dataset.act;
+  if (act === 'copy') copyText(studentUrl(id), `'${l.name}' 링크를 복사했어요`);
+  else if (act === 'open') window.open(studentUrl(id), '_blank', 'noopener');
+  else if (act === 'edit') openLinkEditor(l);
+  else if (act === 'del') {
+    const yes = await confirmModal(`'${l.name}' 링크를 삭제할까요?\n\n삭제하면 이 링크로는 학생이 새 게임을 시작할 수 없어요. 되돌릴 수 없어요.`, '삭제');
+    if (!yes) return;
+    $('link-status').textContent = '삭제하는 중…';
+    try {
+      await teacher.remove(id);
+      hud.toast(`'${l.name}' 링크를 삭제했어요`);
+      await refreshLinkList();
+    } catch (err) {
+      $('link-status').textContent = `❌ ${err.message}`;
+    }
+  }
+});
+
+function openLinkEditor(l) {
+  editingLink = l ? l.id : null;
+  const s = l ? l.settings : normalizeLinkSettings({
+    csvUrl: settings.csvUrl, rounds: settings.rounds, negotiation: settings.negotiation, light: false, solo: true, online: true,
+  });
+  $('le-title').textContent = l ? '학생용 링크 설정 수정' : '학생용 링크 만들기';
+  $('le-name').value = l ? l.name : `학생용 링크 ${teacherLinks.length + 1}`;
+  $('le-csv').value = s.csvUrl;
+  setSeg('le-rounds', String(s.rounds));
+  $('le-negotiation').checked = s.negotiation;
+  $('le-solo').checked = s.solo;
+  $('le-online').checked = s.online;
+  $('le-light').checked = s.light;
+  $('le-save').textContent = l ? '저장' : '링크 만들기';
+  $('le-hint').textContent = l
+    ? '저장하면 학생이 다음 게임을 시작할 때부터 바뀐 설정이 적용돼요. 링크 주소는 그대로예요.'
+    : '위 설정 화면에서 정한 값으로 채워 두었어요. 링크마다 따로 바꿀 수 있어요.';
+  $('le-error').textContent = '';
+  $('le-csv-status').textContent = '';
+  $('link-editor').hidden = false;
+  $('le-name').focus();
+  $('le-name').select();
+}
+
+$('link-new').onclick = () => {
+  sfx.click();
+  saveSettingsForm(); // 지금 설정을 먼저 저장하고, 그 값으로 링크를 채운다
+  openLinkEditor(null);
+};
+$('le-cancel').onclick = () => { $('link-editor').hidden = true; };
+$('le-csv-test').onclick = async () => {
+  const url = $('le-csv').value.trim();
+  if (!url) { $('le-csv-status').textContent = '비어 있어 기본 문제(60문항)를 씁니다.'; return; }
+  $('le-csv-status').textContent = '불러오는 중…';
+  try {
+    const qs = await loadSheet(url);
+    $('le-csv-status').textContent = `✅ ${qs.length}문항을 불러왔어요`;
+  } catch (e) {
+    $('le-csv-status').textContent = `❌ ${e.message}`;
+  }
+};
+$('le-save').onclick = async () => {
+  const name = $('le-name').value.trim().replace(/\s+/g, ' ').slice(0, 20);
+  const s = {
+    csvUrl: $('le-csv').value.trim(),
+    rounds: Number(segValue('le-rounds') || 12),
+    negotiation: $('le-negotiation').checked,
+    solo: $('le-solo').checked,
+    online: $('le-online').checked,
+    light: $('le-light').checked,
+  };
+  if (!name) { $('le-error').textContent = '링크 이름을 입력해 주세요 (예: 1학년 3반)'; return; }
+  if (!s.solo && !s.online) { $('le-error').textContent = '혼자 하기와 온라인 방 중 하나는 켜 주세요'; return; }
+  $('le-save').disabled = true;
+  $('le-error').textContent = '저장하는 중…';
+  try {
+    let id = editingLink;
+    if (id) {
+      await teacher.save(id, name, s);
+      hud.toast(`'${name}' 링크 설정을 저장했어요`);
+    } else {
+      id = await teacher.create(name, s);
+      copyText(studentUrl(id), '학생용 링크를 만들고 복사했어요. 학생들에게 붙여 넣어 나눠 주세요');
+    }
+    $('link-editor').hidden = true;
+    await refreshLinkList(id);
+  } catch (e) {
+    $('le-error').textContent = e.message;
+  } finally {
+    $('le-save').disabled = false;
+  }
+};
+
+$('link-key-copy').onclick = () => { const k = teacher.key(); if (k) copyText(formatKey(k), '관리 코드를 복사했어요'); };
+$('link-key-load').onclick = async () => {
+  const v = $('link-key-input').value;
+  const cur = teacher.key();
+  $('link-key-status').textContent = '';
+  if (cur && cleanKey(v) === cur) { $('link-key-status').textContent = '이미 이 관리 코드를 쓰고 있어요.'; return; }
+  if (cur && teacherLinks.length) {
+    const yes = await confirmModal('이 컴퓨터의 관리 코드를 바꿀까요?\n\n지금 목록의 링크는 학생들이 계속 쓸 수 있지만, 이 컴퓨터에서 다시 관리하려면 지금 관리 코드가 필요해요. 바꾸기 전에 지금 관리 코드를 적어 두세요.', '바꾸기');
+    if (!yes) return;
+  }
+  $('link-key-status').textContent = '확인하는 중…';
+  try {
+    await teacher.useKey(v);
+    $('link-key-input').value = '';
+    $('link-key-status').textContent = '✅ 관리 코드를 불러왔어요.';
+    await refreshLinkList();
+  } catch (e) {
+    $('link-key-status').textContent = `❌ ${e.message}`;
+  }
+};
+
 // ───────────────────────── 시작 ─────────────────────────
 
 go('title');
+if (studentMode) loadLink();
 window.addEventListener('beforeunload', () => { if (room) room.leave(); });
 
 // 개발용: 콘솔에서 상태 보기
-window.__sbm = { board, hud, presenter, anim, get session() { return session; } };
+window.__sbm = { board, hud, presenter, anim, teacher, get session() { return session; }, get link() { return link; } };

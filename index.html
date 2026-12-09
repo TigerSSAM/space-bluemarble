@@ -25,13 +25,14 @@
       <p class="title-kicker">중학교 1학년 과학 7단원 · 태양계</p>
       <h1 class="title">우주 부루마블</h1>
       <p class="title-sub">태양계 천체를 사고 탐사 기지를 지어 자산을 불려 보세요!</p>
+      <div id="link-info" class="link-info" hidden></div>
       <div class="menu">
         <button class="btn big primary" data-go="solo">🚀 혼자 하기</button>
         <button class="btn big" data-go="create">🛰️ 방 만들기</button>
         <button class="btn big" data-go="join">🔑 방 참여하기</button>
         <div class="menu-row">
           <button class="btn" data-go="howto">📖 게임 방법</button>
-          <button class="btn" data-go="settings">⚙️ 설정</button>
+          <button class="btn" data-go="settings">⚙️ 설정 · 학생용 링크</button>
         </div>
       </div>
       <div id="best-record" class="best"></div>
@@ -53,11 +54,12 @@
           <button data-v="easy">쉬움 (정답률 50%)</button><button data-v="normal" class="on">보통 (70%)</button><button data-v="hard">어려움 (90%)</button>
         </div>
       </div>
-      <div class="field">라운드 수
+      <div class="field" id="solo-rounds-field">라운드 수
         <div class="seg" id="solo-rounds">
           <button data-v="8">8</button><button data-v="12" class="on">12</button><button data-v="16">16</button>
         </div>
       </div>
+      <p class="hint lock-note" id="solo-fixed" hidden></p>
       <div class="row-end">
         <button class="btn" data-go="title">뒤로</button>
         <button class="btn primary" id="solo-start">출발!</button>
@@ -104,6 +106,7 @@
       </div>
       <ul id="lobby-players" class="lobby-players"></ul>
       <div id="lobby-host-opts" class="lobby-opts">
+        <p class="hint lock-note" id="lobby-lock" hidden>🔒 라운드 수와 통행료 협상 퀴즈는 선생님이 정했어요.</p>
         <div class="field">라운드 수
           <div class="seg" id="lobby-rounds"><button data-v="8">8</button><button data-v="12" class="on">12</button><button data-v="16">16</button></div>
         </div>
@@ -151,6 +154,27 @@
       <label class="field">배경음 볼륨 <input type="range" id="set-bgm" min="0" max="1" step="0.05"></label>
       <label class="field check"><input type="checkbox" id="set-light"> 가벼운 모드 (그림자 끄기, 파티클 줄이기, 픽셀 비율 1)</label>
       <p class="hint" id="set-light-hint"></p>
+
+      <div id="set-links" class="links-box">
+        <h3>🔗 학생용 링크</h3>
+        <p class="hint">학생용 링크로 들어온 학생 화면에는 '설정'이 없어요. 학생들은 선생님이 링크마다 정한 문제·라운드 수·협상 퀴즈로만 게임해요. 반별로 링크를 따로 만들 수 있어요.</p>
+        <div class="row">
+          <button class="btn primary small" id="link-new">＋ 학생용 링크 만들기</button>
+          <span id="link-status" class="hint"></span>
+        </div>
+        <ul id="link-list" class="link-list"></ul>
+        <details class="link-key">
+          <summary>관리 코드 — 다른 컴퓨터에서 링크를 수정·삭제하려면</summary>
+          <p>이 컴퓨터의 관리 코드: <strong id="link-key">-</strong> <button class="btn small" id="link-key-copy">복사</button></p>
+          <p class="hint">학생용 링크는 이 컴퓨터(브라우저)에서만 수정·삭제할 수 있어요. 다른 컴퓨터에서도 관리하려면 그 컴퓨터의 설정 화면에 이 관리 코드를 넣으세요. 학교 컴퓨터가 껐다 켜면 초기화된다면 관리 코드를 꼭 따로 적어 두세요. 관리 코드는 학생에게 알려 주지 마세요.</p>
+          <div class="row">
+            <input id="link-key-input" class="key-input" maxlength="40" placeholder="다른 컴퓨터의 관리 코드 (예: ABCD-EFGH-…)">
+            <button class="btn small" id="link-key-load">불러오기</button>
+          </div>
+          <p class="hint" id="link-key-status"></p>
+        </details>
+      </div>
+
       <div class="row-end">
         <button class="btn primary" id="set-close">저장하고 닫기</button>
       </div>
@@ -251,7 +275,34 @@
   <div id="bubble" hidden></div>
   <div id="toast"></div>
   <div id="flash"></div>
-  <div id="modal" class="overlay" hidden><div class="panel"><p id="modal-text"></p><div class="row-end"><button class="btn primary" id="modal-ok">확인</button></div></div></div>
+  <!-- 학생용 링크 만들기·수정 -->
+  <div id="link-editor" class="overlay" hidden>
+    <div class="panel">
+      <h2 id="le-title">학생용 링크 만들기</h2>
+      <label class="field">링크 이름 <input id="le-name" maxlength="20" placeholder="예: 1학년 3반"></label>
+      <label class="field">문제 — 구글 시트 CSV 주소
+        <input id="le-csv" placeholder="비워 두면 기본 문제(60문항)">
+      </label>
+      <div class="row"><button class="btn small" id="le-csv-test">불러오기 시험</button><span id="le-csv-status" class="hint"></span></div>
+      <div class="field">라운드 수
+        <div class="seg" id="le-rounds"><button data-v="8">8</button><button data-v="12" class="on">12</button><button data-v="16">16</button></div>
+      </div>
+      <label class="field check"><input type="checkbox" id="le-negotiation" checked> 통행료 협상 퀴즈 켜기</label>
+      <div class="field">학생이 할 수 있는 것
+        <label class="field check"><input type="checkbox" id="le-solo" checked> 🚀 혼자 하기 (컴퓨터와 대결)</label>
+        <label class="field check"><input type="checkbox" id="le-online" checked> 🛰️ 온라인 방 (방 만들기·참여하기)</label>
+      </div>
+      <label class="field check"><input type="checkbox" id="le-light"> 학생 화면을 가벼운 모드로 열기 (오래된 노트북용)</label>
+      <p class="hint" id="le-hint"></p>
+      <p class="error" id="le-error"></p>
+      <div class="row-end">
+        <button class="btn" id="le-cancel">취소</button>
+        <button class="btn primary" id="le-save">링크 만들기</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="modal" class="overlay" hidden><div class="panel"><p id="modal-text"></p><div class="row-end"><button class="btn" id="modal-cancel" hidden>취소</button><button class="btn primary" id="modal-ok">확인</button></div></div></div>
 
   <script type="module" src="js/main.js"></script>
 </body>

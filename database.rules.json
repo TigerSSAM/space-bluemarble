@@ -34,6 +34,46 @@
           ".write": "auth != null && (newData.child('uid').val() === auth.uid || root.child('rooms').child($code).child('meta/hostId').val() === auth.uid)"
         }
       }
+    },
+    "links": {
+      "$id": {
+        ".read": true,
+        ".write": "auth != null && root.child('tsess').child(auth.uid).exists() && (root.child('teachers').child(root.child('tsess').child(auth.uid).val()).child('links').child($id).exists() || newData.parent().parent().child('teachers').child(root.child('tsess').child(auth.uid).val()).child('links').child($id).exists())",
+        ".validate": "$id.length >= 8 && $id.length <= 24 && newData.hasChildren(['name', 'settings', 'createdAt', 'updatedAt'])",
+        "name": { ".validate": "newData.isString() && newData.val().length <= 40" },
+        "createdAt": { ".validate": "newData.isNumber()" },
+        "updatedAt": { ".validate": "newData.isNumber()" },
+        "settings": {
+          ".validate": "newData.hasChildren(['rounds'])",
+          "csvUrl": { ".validate": "newData.isString() && newData.val().length <= 500" },
+          "rounds": { ".validate": "newData.val() === 8 || newData.val() === 12 || newData.val() === 16" },
+          "negotiation": { ".validate": "newData.isBoolean()" },
+          "light": { ".validate": "newData.isBoolean()" },
+          "solo": { ".validate": "newData.isBoolean()" },
+          "online": { ".validate": "newData.isBoolean()" },
+          "$other": { ".validate": false }
+        },
+        "$other": { ".validate": false }
+      }
+    },
+    "teachers": {
+      "$key": {
+        ".read": "auth != null && $key.length >= 20",
+        ".write": "auth != null && $key.length >= 20",
+        ".validate": "newData.hasChild('createdAt')",
+        "createdAt": { ".validate": "newData.isNumber()" },
+        "links": {
+          "$lid": { ".validate": "newData.val() === true && (data.exists() || !root.child('links').child($lid).exists())" }
+        },
+        "$other": { ".validate": false }
+      }
+    },
+    "tsess": {
+      "$uid": {
+        ".read": "$uid === auth.uid",
+        ".write": "auth != null && $uid === auth.uid && (!newData.exists() || root.child('teachers').child(newData.val()).exists())",
+        ".validate": "newData.isString() && newData.val().length >= 20 && newData.val().length <= 40"
+      }
     }
   }
 }

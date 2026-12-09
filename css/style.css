@@ -374,6 +374,36 @@ body.glitch #scene { animation: glitch 0.12s steps(2) 6; }
 
 #modal { background: rgba(0, 0, 0, 0.6); z-index: 80; }
 
+/* ───── 학생용 링크 ───── */
+.link-info {
+  margin: -4px 0 16px; padding: 10px 14px; border-radius: 12px; font-size: 14px; line-height: 1.6;
+  background: rgba(124, 247, 255, 0.08); border: 1px solid var(--line);
+}
+.link-info .sub { color: var(--muted); font-size: 13px; }
+.link-info .btn { margin-top: 8px; }
+.lock-note { color: var(--accent2); }
+.links-box { border-top: 1px solid var(--line); margin-top: 18px; padding-top: 2px; }
+.link-list { list-style: none; padding: 0; margin: 12px 0; display: flex; flex-direction: column; gap: 10px; }
+.link-list .empty { color: var(--muted); font-size: 14px; }
+.link-item { background: #0a1024; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+.link-item.new { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(124, 247, 255, 0.25); }
+.li-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.li-head .muted { font-size: 13px; }
+.li-url input, .key-input {
+  width: 100%; padding: 7px 10px; font-size: 13px; border-radius: 8px; border: 1px solid var(--line);
+  background: #060a1a; color: var(--accent); font-family: inherit; user-select: text;
+}
+.li-url input { margin: 8px 0; }
+.li-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.btn.danger { border-color: rgba(255, 94, 126, 0.6); color: #ffb3c2; }
+.link-key { margin-top: 6px; color: var(--text); font-size: 14px; }
+.link-key summary { cursor: pointer; color: var(--muted); }
+.link-key strong { color: var(--accent2); letter-spacing: 1px; font-variant-numeric: tabular-nums; user-select: text; }
+.link-key .key-input { flex: 1; font-size: 14px; color: var(--text); }
+#link-editor { background: rgba(0, 0, 0, 0.6); z-index: 70; }
+#link-editor .panel { width: 560px; }
+#link-editor .field .field.check { margin: 8px 0 0; }
+
 /* 화면이 작을 때 */
 @media (max-width: 1280px) {
   .players { width: 186px; }
