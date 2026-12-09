@@ -1,6 +1,7 @@
 // 학생용 링크: 선생님이 정한 설정을 Firebase에 저장하고, 학생은 ?c=링크ID 주소로 들어온다
 //
-// links/{링크ID}            : name, settings{csvUrl, rounds, negotiation, light, solo, online}, createdAt, updatedAt
+// links/{링크ID}            : name, settings{csvUrl, sheetGid, sheetName, rounds, negotiation, light, solo, online,
+//                             study{mode, seconds, once}}, createdAt, updatedAt
 //                             누구나 읽을 수 있다(링크ID를 아는 사람만 찾을 수 있음). 목록은 볼 수 없다.
 // teachers/{관리코드}/links/{링크ID} : true   ← 이 관리 코드로 만든 링크 목록
 // tsess/{uid}              : 관리코드          ← 지금 탭이 어느 선생님인지(보안 규칙이 확인)
@@ -9,6 +10,7 @@
 
 import { firebaseConfig } from '../firebase-config.js';
 import { getFirebase } from './room.js';
+import { normalizeStudy, describeStudy } from '../data/study.js';
 
 export const LINK_PARAM = 'c';
 const KEY_STORE = 'spaceBluemarble.teacherKey';
@@ -26,9 +28,14 @@ function randomString(chars, n) {
 
 // ───────────── 링크 설정 다듬기 ─────────────
 
-export function normalizeLinkSettings(s = {}) {
+export function normalizeLinkSettings(s) {
+  s = s || {};
+  const csvUrl = typeof s.csvUrl === 'string' ? s.csvUrl.trim().slice(0, 500) : '';
   return {
-    csvUrl: typeof s.csvUrl === 'string' ? s.csvUrl.trim().slice(0, 500) : '',
+    csvUrl,
+    sheetGid: csvUrl && /^\d{1,12}$/.test(String(s.sheetGid || '')) ? String(s.sheetGid) : '',
+    sheetName: csvUrl && typeof s.sheetName === 'string' ? s.sheetName.slice(0, 100) : '',
+    study: normalizeStudy(s.study),
     rounds: [8, 12, 16].includes(s.rounds) ? s.rounds : 12,
     negotiation: s.negotiation !== false,
     light: !!s.light,
@@ -39,8 +46,10 @@ export function normalizeLinkSettings(s = {}) {
 
 function toDb(settings) {
   const s = normalizeLinkSettings(settings);
-  const out = { rounds: s.rounds, negotiation: s.negotiation, light: s.light, solo: s.solo, online: s.online };
+  const out = { rounds: s.rounds, negotiation: s.negotiation, light: s.light, solo: s.solo, online: s.online, study: s.study };
   if (s.csvUrl) out.csvUrl = s.csvUrl;
+  if (s.sheetGid) out.sheetGid = s.sheetGid;
+  if (s.sheetName) out.sheetName = s.sheetName;
   return out;
 }
 
@@ -49,7 +58,8 @@ export function describeLink(s) {
   const modes = [n.solo && '혼자 하기', n.online && '온라인 방'].filter(Boolean).join('·') || '없음';
   return [
     `${n.rounds}라운드`,
-    n.csvUrl ? '구글 시트 문제' : '기본 문제',
+    n.csvUrl ? `구글 시트 문제${n.sheetName ? `(${n.sheetName})` : ''}` : '기본 문제',
+    describeStudy(n.study),
     `협상 퀴즈 ${n.negotiation ? '켬' : '끔'}`,
     modes,
     n.light ? '가벼운 모드' : null,

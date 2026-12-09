@@ -4,6 +4,8 @@ import { TIER_INFO, MISSION_CARDS, findMissionCard, findEventCard, ZODIAC, ZODIA
 import { sfx } from '../audio/sfx.js';
 import { anim } from '../three/anim.js';
 import { esc } from './hud.js';
+import { planetTexture } from '../three/textures.js';
+import { STUDY } from '../data/study.js';
 
 const $ = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -22,6 +24,204 @@ export const KIND_NAMES = {
   mission: '미션 카드', observatory: '별자리 관측소', jail: '통신 두절 탈출 퀴즈',
   toll: '통행료 협상 퀴즈', corona: '코로나 관측 찬스', mars: '화성 물의 흔적',
 };
+
+// ───────────────────────── 천체 설명 카드 ─────────────────────────
+
+// 천체 그림: 표면 무늬를 둥글게 오려 그늘을 넣는다
+function drawPlanet(canvas, key) {
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width;
+  const r = w / 2 - 4;
+  ctx.clearRect(0, 0, w, w);
+  if (key === 'comet') {
+    ctx.font = `${Math.round(w * 0.7)}px serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('☄️', w / 2, w / 2 + 4);
+    return;
+  }
+  const src = planetTexture(key).image;
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(w / 2, w / 2, r, 0, Math.PI * 2);
+  ctx.clip();
+  ctx.drawImage(src, src.width * 0.25, 0, src.width * 0.5, src.height, w / 2 - r, w / 2 - r, r * 2, r * 2);
+  const g = ctx.createRadialGradient(w * 0.36, w * 0.34, r * 0.1, w / 2, w / 2, r);
+  g.addColorStop(0, 'rgba(255,255,255,0.18)');
+  g.addColorStop(0.55, 'rgba(0,0,0,0)');
+  g.addColorStop(1, 'rgba(0,0,20,0.65)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, w);
+  ctx.restore();
+  if (key === 'saturn') {
+    ctx.strokeStyle = 'rgba(230,210,160,0.85)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.ellipse(w / 2, w / 2, r * 1.0, r * 0.28, -0.35, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+}
+
+export class StudyView {
+  constructor() {
+    this.onClose = null;   // () => void
+    this.onAnswer = null;  // (choice) => void
+    this.key = null;
+    this.readyAt = 0;
+    this.timer = null;
+    this.mine = false;
+    this.pend = null;
+    this.busy = false;
+    $('study-close').onclick = () => this.close();
+    document.addEventListener('keydown', (e) => {
+      if ($('study').hidden) return;
+      if (['1', '2', '3', '4'].includes(e.key)) { e.preventDefault(); this.pick(Number(e.key) - 1); }
+      if ((e.key === 'Enter' || e.key === 'Escape') && !$('study-close').hidden && !$('study-close').disabled) {
+        e.preventDefault();
+        this.close();
+      }
+    });
+  }
+
+  get open() {
+    return !$('study').hidden;
+  }
+
+  // pend: 상태의 천체 설명 단계(s.pending), who: 도착한 사람 이름, mine: 내가 닫을 수 있는지
+  show(pend, { who, mine, key }) {
+    const info = STUDY[pend.tile];
+    if (!info) return;
+    if (this.key !== key) {
+      this.key = key;
+      this.readyAt = performance.now() + (pend.mode === 'timed' ? pend.seconds * 1000 : 0);
+      drawPlanet($('study-planet'), info.key);
+      $('study-kind').textContent = `${info.kind}${info.page ? ` · 📖 교과서 ${info.page}쪽` : ''}`;
+      $('study-name').textContent = info.name;
+      $('study-facts').innerHTML = info.facts.map((f) => `<li>${esc(f)}</li>`).join('');
+      $('study-msg').textContent = '';
+      $('study-msg').className = 'study-msg';
+      $('study').hidden = false;
+    }
+    $('study-who').textContent = `${who}${mine ? ' (내 차례)' : ''} 도착`;
+    this.pend = pend;
+    this.mine = mine;
+    this.who = who;
+    this.busy = false;
+    this.renderQuiz(pend, info);
+    this.updateClose();
+    clearInterval(this.timer);
+    if (pend.mode === 'timed' && performance.now() < this.readyAt) {
+      this.timer = setInterval(() => this.updateClose(), 250);
+    }
+  }
+
+  renderQuiz(pend, info) {
+    const box = $('study-quiz');
+    if (pend.mode !== 'quiz') { box.hidden = true; return; }
+    box.hidden = false;
+    const q = info.questions[pend.qi] || info.questions[0];
+    $('study-q').textContent = q.q;
+    const answer = pend.order.indexOf(0);
+    const list = $('study-choices');
+    list.innerHTML = '';
+    pend.order.forEach((src, i) => {
+      const b = document.createElement('button');
+      b.className = 'choice';
+      b.innerHTML = `<span class="key">${i + 1}</span><span>${esc(q.choices[src])}</span>`;
+      const tried = pend.tries.includes(i);
+      if (tried) b.classList.add('wrong');
+      if (pend.done && i === answer) b.classList.add('correct');
+      b.disabled = !this.mine || tried || !!pend.done;
+      b.onclick = () => this.pick(i);
+      list.appendChild(b);
+    });
+    const msg = $('study-msg');
+    if (pend.done === 'fail') {
+      msg.className = 'study-msg no';
+      msg.textContent = `❌ 2번 연속 틀려서 ${pend.fine || 0}C를 잃었어요. 정답을 확인하고 닫으세요.`;
+    } else if (pend.misses === 1) {
+      msg.className = 'study-msg no';
+      msg.textContent = this.mine ? '❌ 틀렸어요! 설명을 다시 읽고 한 번 더 골라 보세요. (또 틀리면 코인을 잃어요)' : '❌ 틀렸어요! 한 번 더 도전 중…';
+    } else {
+      msg.className = 'study-msg';
+      msg.textContent = this.mine ? '설명을 읽고 확인 문제를 맞히면 닫혀요 (1∼4 키)' : `${this.who}이(가) 확인 문제를 푸는 중…`;
+    }
+  }
+
+  updateClose() {
+    const btn = $('study-close');
+    const p = this.pend;
+    if (!p) return;
+    if (!this.mine) {
+      btn.hidden = true;
+      if (p.mode !== 'quiz') {
+        $('study-msg').className = 'study-msg';
+        $('study-msg').textContent = `${this.who}이(가) 읽는 중…`;
+      }
+      return;
+    }
+    if (p.mode === 'quiz') {
+      btn.hidden = p.done !== 'fail';
+      btn.disabled = false;
+      btn.textContent = '닫기';
+      return;
+    }
+    btn.hidden = false;
+    const left = Math.ceil((this.readyAt - performance.now()) / 1000);
+    if (left > 0) {
+      btn.disabled = true;
+      btn.textContent = `${left}초 뒤에 닫을 수 있어요`;
+    } else {
+      btn.disabled = false;
+      btn.textContent = '다 읽었어요 · 닫기';
+      clearInterval(this.timer);
+      this.timer = null;
+    }
+  }
+
+  pick(i) {
+    const p = this.pend;
+    if (!this.mine || this.busy || !p || p.mode !== 'quiz' || p.done || p.tries.includes(i)) return;
+    this.busy = true;
+    const btns = [...$('study-choices').children];
+    btns.forEach((b, k) => { b.disabled = true; if (k === i) b.classList.add('picked'); });
+    sfx.click();
+    if (this.onAnswer) this.onAnswer(i);
+  }
+
+  close() {
+    const btn = $('study-close');
+    if (!this.mine || this.busy || btn.hidden || btn.disabled) return;
+    this.busy = true;
+    btn.disabled = true;
+    if (this.onClose) this.onClose();
+  }
+
+  // 답을 맞혔는지 보여 준다(사건 'studyResult')
+  result(ev) {
+    const btns = [...$('study-choices').children];
+    const b = btns[ev.choice];
+    const msg = $('study-msg');
+    if (ev.correct) {
+      if (b) { b.classList.remove('picked'); b.classList.add('correct'); }
+      btns.forEach((x) => { x.disabled = true; });
+      msg.className = 'study-msg ok';
+      msg.textContent = '⭕ 정답! 잘 읽었어요';
+    } else if (b) {
+      b.classList.remove('picked');
+      b.classList.add('wrong');
+    }
+  }
+
+  hide() {
+    clearInterval(this.timer);
+    this.timer = null;
+    this.key = null;
+    this.pend = null;
+    this.busy = false;
+    $('study').hidden = true;
+  }
+}
 
 // ───────────────────────── 퀴즈 창 ─────────────────────────
 
@@ -60,7 +260,7 @@ export class QuizView {
     $('quiz').classList.toggle('with-card', tierCard);
     const stars = quiz.kind === 'mission' ? TIER_INFO[quiz.tier].stars : '★'.repeat(quiz.level);
     $('quiz-kind').textContent = KIND_NAMES[quiz.kind] || '퀴즈';
-    $('quiz-stars').textContent = `난이도 ${stars}`;
+    $('quiz-stars').textContent = stars ? `난이도 ${stars}` : '';
     $('quiz-who').textContent = who || '';
     $('quiz-q').textContent = quiz.text;
     $('quiz-intercept').hidden = true;
@@ -171,8 +371,8 @@ export class QuizView {
     box.innerHTML = `
       <div class="res ${r.correct === false ? 'no' : 'ok'}">${resultText}</div>
       <div><b>정답:</b> ${esc(r.choices[r.answer])}</div>
-      <div><b>해설:</b> ${esc(r.explain)}</div>
-      <div class="page">📖 교과서 ${esc(r.page)}쪽</div>`;
+      ${r.explain ? `<div><b>해설:</b> ${esc(r.explain)}</div>` : ''}
+      ${r.page ? `<div class="page">📖 교과서 ${esc(r.page)}쪽</div>` : ''}`;
     box.hidden = false;
     $('quiz-foot').textContent = canContinue ? '클릭하면 바로 넘어가요 (4초 뒤 자동)' : '4초 뒤 넘어가요';
   }

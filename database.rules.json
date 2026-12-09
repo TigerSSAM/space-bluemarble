@@ -46,6 +46,15 @@
         "settings": {
           ".validate": "newData.hasChildren(['rounds'])",
           "csvUrl": { ".validate": "newData.isString() && newData.val().length <= 500" },
+          "sheetGid": { ".validate": "newData.isString() && newData.val().matches(/^[0-9]{1,12}$/)" },
+          "sheetName": { ".validate": "newData.isString() && newData.val().length <= 100" },
+          "study": {
+            ".validate": "newData.hasChildren(['mode'])",
+            "mode": { ".validate": "newData.val() === 'off' || newData.val() === 'instant' || newData.val() === 'timed' || newData.val() === 'quiz'" },
+            "seconds": { ".validate": "newData.val() === 5 || newData.val() === 10 || newData.val() === 15 || newData.val() === 20 || newData.val() === 30" },
+            "once": { ".validate": "newData.isBoolean()" },
+            "$other": { ".validate": false }
+          },
           "rounds": { ".validate": "newData.val() === 8 || newData.val() === 12 || newData.val() === 16" },
           "negotiation": { ".validate": "newData.isBoolean()" },
           "light": { ".validate": "newData.isBoolean()" },

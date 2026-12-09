@@ -8,6 +8,7 @@ import {
 } from '../data/board.js';
 import { EVENT_CARDS, MISSION_CARDS, ZODIAC, findMissionCard, findEventCard } from '../data/cards.js';
 import { publicQuiz } from './state.js';
+import { STUDY, STUDY_FINE } from '../data/study.js';
 
 const E = ECONOMY;
 
@@ -239,6 +240,10 @@ function handle(env) {
   const actor = playerById(s, a.pid);
 
   switch (a.type) {
+    case 'studyClose':
+    case 'studyAnswer':
+      return handleStudy(env, p);
+
     case 'roll':
       if (s.phase === 'roll' || (s.phase === 'act' && s.turn.extraRoll)) return doRoll(env, p);
       return fail(env, '지금은 주사위를 굴릴 수 없어요');
@@ -611,9 +616,17 @@ function sendToJail(env, p) {
 function landOn(env) {
   const { s, ev } = env;
   const p = currentPlayer(s);
-  const tile = TILES[p.pos];
   s.turn.built = false;
   ev.push({ t: 'land', pid: p.id, tile: p.pos });
+  // 천체 칸이면 먼저 천체 설명 카드를 띄운다(닫으면 원래 칸 처리)
+  if (openStudy(env, p)) return;
+  resolveTile(env);
+}
+
+function resolveTile(env) {
+  const { s, ev } = env;
+  const p = currentPlayer(s);
+  const tile = TILES[p.pos];
 
   switch (tile.type) {
     case 'start':
@@ -652,6 +665,82 @@ function landOn(env) {
     default:
       finishLanding(env);
   }
+}
+
+// ───────────────────────── 천체 설명 카드 ─────────────────────────
+// 설정(s.settings.study.mode): off | instant(바로 닫기) | timed(몇 초 뒤 닫기) | quiz(문제 풀고 닫기)
+// 사람 플레이어만 띄운다. 문제를 2번 연속 틀리면 코인을 무작위로 잃고 정답을 본 뒤 닫는다.
+
+function openStudy(env, p) {
+  const { s, ev } = env;
+  const st = s.settings.study;
+  if (!st || st.mode === 'off' || p.isAI || p.bankrupt) return false;
+  const info = STUDY[p.pos];
+  if (!info) return false;
+  if (!p.studied) p.studied = [];
+  if (st.once && p.studied.includes(p.pos)) return false;
+  if (!p.studied.includes(p.pos)) p.studied.push(p.pos);
+  s.seq += 1;
+  const pend = { kind: 'study', id: s.seq, actor: p.id, tile: p.pos, mode: st.mode, seconds: st.seconds || 0 };
+  if (st.mode === 'quiz') {
+    pend.qi = Math.min(info.questions.length - 1, Math.floor(env.R() * info.questions.length));
+    pend.order = shuffled(env, [0, 1, 2, 3]);
+    pend.tries = [];
+    pend.misses = 0;
+    pend.done = null;
+  }
+  s.phase = 'study';
+  s.pending = pend;
+  ev.push({ t: 'study', pid: p.id, tile: p.pos, study: { ...pend } });
+  return true;
+}
+
+function handleStudy(env, p) {
+  const { s, ev, action: a } = env;
+  const pend = s.pending;
+  if (s.phase !== 'study' || !pend || pend.kind !== 'study') return fail(env, '천체 설명 단계가 아님');
+  const info = STUDY[pend.tile];
+  if (a.type === 'studyClose') {
+    if (pend.mode === 'quiz' && !pend.done) return fail(env, '문제를 먼저 풀어야 해요');
+    closeStudy(env, p, pend.done === 'fail' ? 'fail' : 'close');
+    return true;
+  }
+  if (pend.mode !== 'quiz' || pend.done) return fail(env, '지금은 답할 수 없어요');
+  const choice = Number.isInteger(a.choice) && a.choice >= 0 && a.choice < 4 ? a.choice : -1;
+  if (choice < 0 || pend.tries.includes(choice)) return fail(env, '고를 수 없는 보기예요');
+  const answer = pend.order.indexOf(0);
+  if (choice === answer) {
+    pend.done = 'correct';
+    ev.push({ t: 'studyResult', pid: p.id, tile: pend.tile, choice, answer, correct: true, misses: pend.misses });
+    log(env, `${p.name}: ${info.name} 확인 문제 정답`);
+    closeStudy(env, p, 'correct');
+    return true;
+  }
+  pend.tries.push(choice);
+  pend.misses += 1;
+  if (pend.misses < 2) {
+    ev.push({ t: 'studyResult', pid: p.id, tile: pend.tile, choice, correct: false, misses: pend.misses });
+    return true;
+  }
+  // 2번 연속 오답 → 코인을 무작위로 잃는다(우주 탐사 기금으로)
+  const n = Math.floor((STUDY_FINE.max - STUDY_FINE.min) / STUDY_FINE.step) + 1;
+  const fine = STUDY_FINE.min + Math.min(n - 1, Math.floor(env.R() * n)) * STUDY_FINE.step;
+  pend.done = 'fail';
+  pend.fine = fine;
+  ev.push({ t: 'studyResult', pid: p.id, tile: pend.tile, choice, answer, correct: false, misses: pend.misses, fine });
+  log(env, `${p.name}: ${info.name} 확인 문제 2번 연속 오답 → ${fine}C를 잃음`);
+  charge(env, p, fine, 'fund', `${info.name} 확인 문제 2번 오답`);
+  if (s.phase === 'gameover') return true;
+  if (p.bankrupt) { s.pending = null; finishLanding(env); }
+  return true;
+}
+
+function closeStudy(env, p, how) {
+  const { s, ev } = env;
+  const pend = s.pending;
+  s.pending = null;
+  ev.push({ t: 'studyClose', pid: p.id, tile: pend.tile, how });
+  resolveTile(env);
 }
 
 function landProperty(env, p, tile) {

@@ -124,6 +124,16 @@ export function decideAI(s, pid, rnd) {
     }
     case 'target':
       return { type: 'target', pid, value: chooseTarget(s, p, pend) };
+    case 'study': {
+      // 천체 설명 카드(연결이 끊긴 사람 대신 둘 때): 문제가 있으면 풀고, 아니면 닫는다
+      if (pend.mode === 'quiz' && !pend.done) {
+        const answer = pend.order.indexOf(0);
+        const left = [0, 1, 2, 3].filter((i) => !pend.tries.includes(i));
+        const choice = rnd() < acc || left.length <= 1 ? answer : left.filter((i) => i !== answer)[Math.floor(rnd() * (left.length - 1))];
+        return { type: 'studyAnswer', pid, choice };
+      }
+      return { type: 'studyClose', pid };
+    }
     case 'discard': {
       const keep = ['tollPass', 'weatherForecast', 'orbitFix', 'danuriTicket'];
       let worst = 0;

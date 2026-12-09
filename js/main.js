@@ -5,7 +5,8 @@ import { sfx } from './audio/sfx.js';
 import { Hud, chip, esc } from './ui/hud.js';
 import { Presenter } from './ui/presenter.js';
 import { HOWTO_PAGES } from './ui/howto.js';
-import { loadSheet } from './ui/csv.js';
+import { loadSheet, inspectSheet, parseSheetUrl } from './ui/csv.js';
+import { normalizeStudy, describeStudy, STUDY_FINE } from './data/study.js';
 import { Engine } from './game/engine.js';
 import { createInitialState } from './game/state.js';
 import { totalAssets, playerById } from './game/rules.js';
@@ -30,6 +31,9 @@ function loadSettings() {
   try { s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'); } catch (e) { s = {}; }
   return {
     csvUrl: s.csvUrl || '',
+    sheetGid: s.csvUrl && s.sheetGid ? String(s.sheetGid) : '',
+    sheetName: s.csvUrl && s.sheetName ? String(s.sheetName) : '',
+    study: normalizeStudy(s.study),
     rounds: ECONOMY.roundOptions.includes(s.rounds) ? s.rounds : ECONOMY.defaultRounds,
     negotiation: s.negotiation !== false,
     sfxVol: typeof s.sfxVol === 'number' ? s.sfxVol : 0.7,
@@ -53,8 +57,11 @@ let linkError = '';
 
 // 게임에 쓰는 설정(학생 화면이면 선생님 링크 설정)
 function cfg() {
-  if (link) return { csvUrl: link.settings.csvUrl, rounds: link.settings.rounds, negotiation: link.settings.negotiation };
-  return { csvUrl: settings.csvUrl, rounds: settings.rounds, negotiation: settings.negotiation };
+  const src = link ? link.settings : settings;
+  return {
+    csvUrl: src.csvUrl, sheetGid: src.sheetGid || '', sheetName: src.sheetName || '',
+    rounds: src.rounds, negotiation: src.negotiation, study: normalizeStudy(src.study),
+  };
 }
 function applyLight() {
   board.setLight(settings.light || !!(link && link.settings.light));
@@ -112,7 +119,7 @@ function go(name) {
     setSeg('solo-rounds', String(cfg().rounds));
     $('solo-rounds-field').hidden = !!link;
     $('solo-fixed').hidden = !link;
-    if (link) $('solo-fixed').textContent = `🔒 ${link.settings.rounds}라운드 · ${link.settings.csvUrl ? '선생님이 고른 문제' : '기본 문제'} — 선생님이 정했어요`;
+    if (link) $('solo-fixed').textContent = `🔒 ${link.settings.rounds}라운드 · ${link.settings.csvUrl ? '선생님이 고른 문제' : '기본 문제'} · ${describeStudy(link.settings.study)} — 선생님이 정했어요`;
   }
 }
 
@@ -186,11 +193,12 @@ function renderBest() {
 
 // ───────────────────────── 문제 불러오기 ─────────────────────────
 
-async function getQuestions(csvUrl = cfg().csvUrl) {
-  if (!csvUrl) return DEFAULT_QUESTIONS;
+// src: { csvUrl, sheetGid } (게임 설정이나 방 설정)
+async function getQuestions(src = cfg()) {
+  if (!src || !src.csvUrl) return DEFAULT_QUESTIONS;
   hud.toast('구글 시트 문제를 불러오는 중…');
   try {
-    const qs = await loadSheet(csvUrl);
+    const qs = await loadSheet(src.csvUrl, src.sheetGid || '');
     hud.toast(`구글 시트 문제 ${qs.length}개를 불러왔어요`);
     return qs;
   } catch (e) {
@@ -238,7 +246,7 @@ async function startSolo(opt) {
   const players = [{ id: 'p0', name: opt.name, isAI: false }];
   for (let i = 1; i <= opt.aiCount; i++) players.push({ id: `p${i}`, name: `컴퓨터${i}`, isAI: true, aiLevel: opt.level });
   if (session) session.destroy();
-  session = new LocalSession({ players, gameSettings: { rounds, negotiation: c.negotiation }, questions });
+  session = new LocalSession({ players, gameSettings: { rounds, negotiation: c.negotiation, study: c.study }, questions });
   session.mode = 'solo';
   enterGame(session, 'p0');
   session.start();
@@ -334,14 +342,14 @@ $('btn-view').onclick = () => board.resetView(true);
 // ───────────────────────── 설정 화면 ─────────────────────────
 
 function fillSettingsForm() {
-  $('set-csv').value = settings.csvUrl;
+  setPicker.set(settings.csvUrl, settings.sheetGid, settings.sheetName);
+  setStudyForm('set', settings.study);
   setSeg('set-rounds', String(settings.rounds));
   $('set-negotiation').checked = settings.negotiation;
   $('set-sfx').value = settings.sfxVol;
   $('set-bgm').value = settings.bgmVol;
   $('set-light').checked = settings.light;
   $('set-light-hint').textContent = reducedMotion ? '운영체제의 "동작 줄이기"가 켜져 있어 가벼운 모드로 시작했어요.' : '';
-  $('set-csv-status').textContent = '';
   // 학생용 링크 관리는 첫 화면에서 연 설정에서만(게임 중에는 숨김)
   $('set-links').hidden = settingsReturn === 'game';
   if (settingsReturn !== 'game') refreshLinkList();
@@ -349,21 +357,114 @@ function fillSettingsForm() {
 $('set-sfx').oninput = () => { settings.sfxVol = Number($('set-sfx').value); sfx.setVolumes(settings.sfxVol, settings.bgmVol); sfx.coin(); };
 $('set-bgm').oninput = () => { settings.bgmVol = Number($('set-bgm').value); sfx.setVolumes(settings.sfxVol, settings.bgmVol); };
 $('set-light').onchange = () => { settings.light = $('set-light').checked; board.setLight(settings.light); };
-$('set-csv-test').onclick = async () => {
-  const url = $('set-csv').value.trim();
-  if (!url) { $('set-csv-status').textContent = '주소가 비어 있어 기본 문제(60문항)를 씁니다.'; return; }
-  $('set-csv-status').textContent = '불러오는 중…';
-  try {
-    const qs = await loadSheet(url);
-    const c = { 1: 0, 2: 0, 3: 0 };
-    qs.forEach((q) => { c[q.level]++; });
-    $('set-csv-status').textContent = `✅ ${qs.length}문항 (난이도1 ${c[1]} · 난이도2 ${c[2]} · 난이도3 ${c[3]})`;
-  } catch (e) {
-    $('set-csv-status').textContent = `❌ ${e.message} → 기본 문제를 씁니다`;
+
+// 구글 시트 주소 + 시트(탭) 고르기. prefix: 'set'(설정 화면) 또는 'le'(학생용 링크 편집)
+function makeSheetPicker(prefix) {
+  const input = $(`${prefix}-csv`);
+  const status = $(`${prefix}-csv-status`);
+  const field = $(`${prefix}-sheet-field`);
+  const sel = $(`${prefix}-sheet`);
+  let cur = { url: '', gid: '', name: '' };
+  let seq = 0;
+  const ok = (qs, name) => `✅ ${name ? `'${name}' 시트 · ` : ''}${qs.length}문항을 불러왔어요`;
+  const fail = (e) => `❌ ${e.message} (이대로 두면 게임할 때 기본 문제를 써요)`;
+  function set(url, gid, name) {
+    seq += 1;
+    input.value = url || '';
+    cur = { url: (url || '').trim(), gid: gid || '', name: name || '' };
+    sel.innerHTML = '';
+    field.hidden = true;
+    status.textContent = cur.url && cur.name ? `📄 고른 시트: ${cur.name} — 다른 시트를 고르려면 '불러오기'를 누르세요` : '';
   }
+  // 저장할 값: 불러오기 뒤 고른 시트. 주소만 바꾸고 불러오지 않았으면 주소에 적힌 시트(#gid=)
+  function value() {
+    const url = input.value.trim();
+    if (!url) return { csvUrl: '', sheetGid: '', sheetName: '' };
+    if (url === cur.url) return { csvUrl: url, sheetGid: cur.gid, sheetName: cur.name };
+    let gid = '';
+    try { const src = parseSheetUrl(url); gid = (src && src.gid) || ''; } catch (e) { gid = ''; }
+    return { csvUrl: url, sheetGid: gid, sheetName: '' };
+  }
+  async function load() {
+    const url = input.value.trim();
+    const my = ++seq;
+    if (!url) {
+      cur = { url: '', gid: '', name: '' };
+      field.hidden = true;
+      status.textContent = '주소가 비어 있어 기본 문제(60문항)를 써요.';
+      return;
+    }
+    status.textContent = '불러오는 중…';
+    try {
+      const r = await inspectSheet(url, url === cur.url ? cur.gid : '');
+      if (my !== seq) return;
+      cur = { url, gid: r.gid, name: r.name };
+      sel.innerHTML = r.tabs.map((tab) => `<option value="${esc(tab.gid)}">${esc(tab.name)}</option>`).join('');
+      if (r.gid) sel.value = r.gid;
+      field.hidden = r.tabs.length < 2;
+      const more = r.tabs.length > 1 ? ` · 시트가 ${r.tabs.length}개 있어요. 아래에서 고르세요` : '';
+      status.textContent = r.error ? `'${r.name}' 시트: ${fail(r.error)}${more}` : ok(r.questions, r.name) + more;
+    } catch (e) {
+      if (my !== seq) return;
+      if (url !== cur.url) cur = { url, gid: '', name: '' };
+      status.textContent = fail(e);
+    }
+  }
+  sel.onchange = async () => {
+    const url = input.value.trim();
+    const opt = sel.selectedOptions[0];
+    const name = opt ? opt.textContent : '';
+    cur = { url, gid: sel.value, name };
+    const my = ++seq;
+    status.textContent = `'${name}' 시트를 불러오는 중…`;
+    try {
+      const qs = await loadSheet(url, sel.value);
+      if (my === seq) status.textContent = ok(qs, name);
+    } catch (e) {
+      if (my === seq) status.textContent = `'${name}' 시트: ${fail(e)}`;
+    }
+  };
+  input.addEventListener('input', () => {
+    if (input.value.trim() !== cur.url) { field.hidden = true; status.textContent = ''; }
+  });
+  $(`${prefix}-csv-test`).onclick = load;
+  return { set, value, load };
+}
+const setPicker = makeSheetPicker('set');
+const lePicker = makeSheetPicker('le');
+
+// 천체 설명 카드 설정(설정 화면·학생용 링크 편집에서 함께 씀)
+const STUDY_HINTS = {
+  off: '천체 칸에 멈춰도 설명 카드를 띄우지 않아요.',
+  instant: '설명 카드가 뜨고, 학생이 바로 닫을 수 있어요.',
+  timed: '정한 시간이 지나야 닫기 버튼이 켜져요. 그동안 설명을 읽게 돼요.',
+  quiz: `설명 아래의 확인 문제를 맞혀야 닫혀요. 2번 연속 틀리면 코인 ${STUDY_FINE.min}∼${STUDY_FINE.max}C를 무작위로 잃고(우주 탐사 기금으로), 정답을 확인한 뒤 닫아요.`,
 };
+function setStudyForm(prefix, st) {
+  const v = normalizeStudy(st);
+  setSeg(`${prefix}-study`, v.mode);
+  setSeg(`${prefix}-study-sec`, String(v.seconds));
+  $(`${prefix}-study-once`).checked = v.once;
+  updateStudyForm(prefix);
+}
+function getStudyForm(prefix) {
+  return normalizeStudy({
+    mode: segValue(`${prefix}-study`),
+    seconds: Number(segValue(`${prefix}-study-sec`)),
+    once: $(`${prefix}-study-once`).checked,
+  });
+}
+function updateStudyForm(prefix) {
+  const mode = segValue(`${prefix}-study`) || 'instant';
+  $(`${prefix}-study-sec-row`).hidden = mode !== 'timed';
+  $(`${prefix}-study-once-row`).hidden = mode === 'off';
+  $(`${prefix}-study-hint`).textContent = `${STUDY_HINTS[mode]}${mode !== 'off' ? ' 컴퓨터 플레이어에게는 뜨지 않고, 다른 학생 화면에도 함께 보여요.' : ''}`;
+}
+for (const prefix of ['set', 'le']) $(`${prefix}-study`).addEventListener('change', () => updateStudyForm(prefix));
+
 function saveSettingsForm() {
-  settings.csvUrl = $('set-csv').value.trim();
+  Object.assign(settings, setPicker.value());
+  settings.study = getStudyForm('set');
   settings.rounds = Number(segValue('set-rounds') || settings.rounds);
   settings.negotiation = $('set-negotiation').checked;
   saveSettings();
@@ -464,11 +565,15 @@ function lobbySettings() {
   };
   if (locked) out.locked = true;
   if (st.csvUrl) out.csvUrl = st.csvUrl;
+  if (st.sheetGid) out.sheetGid = st.sheetGid;
+  out.study = normalizeStudy(st.study);
   return out;
 }
 
-function roomCsvUrl() {
-  return (room && room.meta && room.meta.settings && room.meta.settings.csvUrl) || '';
+// 방에 적힌 문제 출처 { csvUrl, sheetGid }
+function roomSource() {
+  const st = (room && room.meta && room.meta.settings) || {};
+  return { csvUrl: st.csvUrl || '', sheetGid: st.sheetGid || '' };
 }
 
 function wireRoom(r) {
@@ -511,9 +616,10 @@ $('create-go').onclick = async () => {
   if (!(await checkLinkBeforePlay('online'))) { $('create-go').disabled = false; return; }
   try {
     const c = cfg();
-    const st = { rounds: c.rounds, negotiation: c.negotiation, fillAI: false, aiLevel: 'normal' };
+    const st = { rounds: c.rounds, negotiation: c.negotiation, fillAI: false, aiLevel: 'normal', study: c.study };
     if (link) st.locked = true;
     if (c.csvUrl) st.csvUrl = c.csvUrl;
+    if (c.csvUrl && c.sheetGid) st.sheetGid = c.sheetGid;
     const r = await createRoom(name, st);
     wireRoom(r);
     $('create-error').textContent = '';
@@ -579,6 +685,7 @@ function renderLobby() {
   const locked = !!st.locked;
   $('lobby-host-opts').querySelectorAll('button, input').forEach((el) => { el.disabled = !host; });
   $('lobby-lock').hidden = !locked;
+  $('lobby-study').textContent = `📖 ${describeStudy(st.study)}${st.csvUrl ? ' · 문제: 구글 시트' : ''}`;
   if (locked) {
     $('lobby-rounds').querySelectorAll('button').forEach((el) => { el.disabled = true; });
     $('lobby-negotiation').disabled = true;
@@ -612,7 +719,7 @@ $('lobby-start').onclick = async () => {
   if (!room || !room.isHost) return;
   $('lobby-start').disabled = true;
   const st = lobbySettings();
-  const questions = await getQuestions(st.csvUrl || '');
+  const questions = await getQuestions(st);
   // 자리 순서대로 플레이어를 모은다
   const bySeat = {};
   for (const [uid, p] of Object.entries(room.players)) if (room.seats[p.seat] === uid) bySeat[p.seat] = { uid, ...p };
@@ -629,7 +736,7 @@ $('lobby-start').onclick = async () => {
     }
   }
   if (players.length < 2) { $('lobby-start').disabled = false; return; }
-  session = new HostSession(room, players, { rounds: st.rounds, negotiation: st.negotiation }, questions, null, pidMap[room.uid]);
+  session = new HostSession(room, players, { rounds: st.rounds, negotiation: st.negotiation, study: st.study }, questions, null, pidMap[room.uid]);
   enterGame(session, session.myId);
   await room.startGame(pidMap);
   session.start();
@@ -653,7 +760,7 @@ async function becomeHost() {
   const state = await room.readState();
   if (!state) return;
   if (session) session.destroy();
-  const questions = await getQuestions(roomCsvUrl());
+  const questions = await getQuestions(roomSource());
   session = new HostSession(room, null, null, questions, state);
   if (currentScreen !== 'game') enterGame(session, room.myPid);
   else {
@@ -681,7 +788,7 @@ function renderTitleMode() {
     info.innerHTML = '선생님 설정을 불러오는 중…';
   } else if (ok) {
     const st = link.settings;
-    info.innerHTML = `📋 <b>${esc(link.name || '학생용 링크')}</b><br><span class="sub">${st.rounds}라운드 · ${st.csvUrl ? '선생님이 고른 문제' : '기본 문제'} · 통행료 협상 퀴즈 ${st.negotiation ? '켬' : '끔'}</span>`;
+    info.innerHTML = `📋 <b>${esc(link.name || '학생용 링크')}</b><br><span class="sub">${st.rounds}라운드 · ${st.csvUrl ? '선생님이 고른 문제' : '기본 문제'} · 통행료 협상 퀴즈 ${st.negotiation ? '켬' : '끔'} · ${esc(describeStudy(st.study))}</span>`;
   } else if (linkState === 'gone') {
     info.innerHTML = '이 학생용 링크는 없거나 선생님이 지웠어요.<br><span class="sub">선생님께 새 링크를 받아 주세요.</span>';
   } else {
@@ -807,11 +914,13 @@ $('link-list').addEventListener('click', async (e) => {
 function openLinkEditor(l) {
   editingLink = l ? l.id : null;
   const s = l ? l.settings : normalizeLinkSettings({
-    csvUrl: settings.csvUrl, rounds: settings.rounds, negotiation: settings.negotiation, light: false, solo: true, online: true,
+    csvUrl: settings.csvUrl, sheetGid: settings.sheetGid, sheetName: settings.sheetName, study: settings.study,
+    rounds: settings.rounds, negotiation: settings.negotiation, light: false, solo: true, online: true,
   });
   $('le-title').textContent = l ? '학생용 링크 설정 수정' : '학생용 링크 만들기';
   $('le-name').value = l ? l.name : `학생용 링크 ${teacherLinks.length + 1}`;
-  $('le-csv').value = s.csvUrl;
+  lePicker.set(s.csvUrl, s.sheetGid, s.sheetName);
+  setStudyForm('le', s.study);
   setSeg('le-rounds', String(s.rounds));
   $('le-negotiation').checked = s.negotiation;
   $('le-solo').checked = s.solo;
@@ -822,7 +931,6 @@ function openLinkEditor(l) {
     ? '저장하면 학생이 다음 게임을 시작할 때부터 바뀐 설정이 적용돼요. 링크 주소는 그대로예요.'
     : '위 설정 화면에서 정한 값으로 채워 두었어요. 링크마다 따로 바꿀 수 있어요.';
   $('le-error').textContent = '';
-  $('le-csv-status').textContent = '';
   $('link-editor').hidden = false;
   $('le-name').focus();
   $('le-name').select();
@@ -834,21 +942,11 @@ $('link-new').onclick = () => {
   openLinkEditor(null);
 };
 $('le-cancel').onclick = () => { $('link-editor').hidden = true; };
-$('le-csv-test').onclick = async () => {
-  const url = $('le-csv').value.trim();
-  if (!url) { $('le-csv-status').textContent = '비어 있어 기본 문제(60문항)를 씁니다.'; return; }
-  $('le-csv-status').textContent = '불러오는 중…';
-  try {
-    const qs = await loadSheet(url);
-    $('le-csv-status').textContent = `✅ ${qs.length}문항을 불러왔어요`;
-  } catch (e) {
-    $('le-csv-status').textContent = `❌ ${e.message}`;
-  }
-};
 $('le-save').onclick = async () => {
   const name = $('le-name').value.trim().replace(/\s+/g, ' ').slice(0, 20);
   const s = {
-    csvUrl: $('le-csv').value.trim(),
+    ...lePicker.value(),
+    study: getStudyForm('le'),
     rounds: Number(segValue('le-rounds') || 12),
     negotiation: $('le-negotiation').checked,
     solo: $('le-solo').checked,

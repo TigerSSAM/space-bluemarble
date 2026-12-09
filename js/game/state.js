@@ -2,19 +2,20 @@
 // 상태는 JSON으로 그대로 저장·전송할 수 있는 순수 데이터입니다.
 
 import { ECONOMY, TILES, PLAYER_COLORS } from '../data/board.js';
+import { normalizeStudy } from '../data/study.js';
 
 /*
 state = {
   version, seq,
-  settings: { rounds, negotiation },
-  phase: setup | roll | adjust | buy | toll | act | quiz | missionPick | jail
+  settings: { rounds, negotiation, study: { mode, seconds, once } },
+  phase: setup | roll | adjust | buy | toll | act | quiz | study | missionPick | jail
          | danuriBoard | danuriPick | target | discard | gameover,
   pending: { kind, actor, ... } | null,     // 지금 누가 무엇을 골라야 하는지
   round, turnIndex,
   players: [{ id, name, seat, color, isAI, aiLevel, cash, pos, bankrupt,
               jailTurns, zodiac: [별자리 번호], cards: [보관 카드 key],
               bonusRoll, oneDie, reverse, magStorm, danuriReady,
-              stats: { asked, correct }, wrong: [문제 번호] }],
+              stats: { asked, correct }, wrong: [문제 번호], studied: [천체 설명을 본 칸] }],
   tiles: [{ owner, level } | null],          // 땅 칸만 객체
   moonPhase(0∼5), sunStage(0∼2), bloodMoon, fund,
   eventDeck: [우주 사건 카드 key], usedQ: [나온 문제 번호],
@@ -34,6 +35,7 @@ export function createInitialState({ players, settings = {} }) {
     settings: {
       rounds,
       negotiation: settings.negotiation !== false,
+      study: normalizeStudy(settings.study),
     },
     phase: 'setup',
     pending: null,
@@ -59,6 +61,7 @@ export function createInitialState({ players, settings = {} }) {
       danuriReady: false,
       stats: { asked: 0, correct: 0 },
       wrong: [],
+      studied: [],
     })),
     tiles: TILES.map((t) => (t.type === 'land' ? { owner: null, level: 0 } : null)),
     moonPhase: 0,

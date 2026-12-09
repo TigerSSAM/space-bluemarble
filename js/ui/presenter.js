@@ -10,7 +10,7 @@ import { anim } from '../three/anim.js';
 import { tileCenter } from '../three/board.js';
 import { chip, esc, pname } from './hud.js';
 import {
-  QuizView, MissionView, showEventCard, showZodiac, showRoulette, playEclipse, hideCardShow, KIND_NAMES,
+  QuizView, MissionView, StudyView, showEventCard, showZodiac, showRoulette, playEclipse, hideCardShow, KIND_NAMES,
 } from './overlays.js';
 
 const $ = (id) => document.getElementById(id);
@@ -22,6 +22,9 @@ export class Presenter {
     this.hud = hud;
     this.quiz = new QuizView();
     this.mission = new MissionView();
+    this.study = new StudyView();
+    this.study.onClose = () => this.send({ type: 'studyClose' });
+    this.study.onAnswer = (choice) => this.send({ type: 'studyAnswer', choice });
     this.queue = [];
     this.playing = false;
     this.state = null;
@@ -69,6 +72,7 @@ export class Presenter {
     this.playing = false;
     this.state = null;
     this.lastShownVersion = -1;
+    this.study.hide();
   }
 
   // 내 자리(pid)가 나중에 정해졌을 때(다른 기기에서 자리를 되찾은 경우)
@@ -279,6 +283,29 @@ export class Presenter {
         }
         break;
       }
+
+      case 'study':
+        // 천체 설명 카드: 모두에게 보이고, 도착한 사람만 닫거나 답할 수 있다(연출이 끝난 뒤 showPrompt에서)
+        sfx.flip();
+        this.study.show(ev.study, { who: name(ev.pid), mine: false, key: ev.study.id });
+        await sleep(500);
+        break;
+
+      case 'studyResult':
+        this.study.result(ev);
+        if (ev.correct) {
+          sfx.correct();
+          await sleep(1300);
+        } else {
+          sfx.wrong();
+          H.flash('red');
+          await sleep(500);
+        }
+        break;
+
+      case 'studyClose':
+        this.study.hide();
+        break;
 
       case 'fundCollect':
         if (ev.amount > 0) {
@@ -669,6 +696,7 @@ export class Presenter {
     this.quiz.close();
     this.mission.hide();
     this.clearPrompt();
+    this.study.hide();
     sfx.victory();
     const w = playerById(s, ev.winner);
     const reason = { rounds: '정해진 라운드가 끝났어요', lastStanding: '나머지 플레이어가 모두 파산했어요', conquest: '지구를 뺀 행성 7개를 모두 가졌어요 — 태양계 정복!' }[ev.reason];
@@ -699,6 +727,17 @@ export class Presenter {
     const cur = currentPlayer(s);
     const curName = pname(s, cur.id);
     H.setStatus('');
+
+    if (need.kind === 'study') {
+      const pend = s.pending;
+      const who = pname(s, pend.actor);
+      this.study.show(pend, { who, mine, key: pend.id });
+      if (!mine) H.setStatus(`⏳ ${who} — 천체 설명을 읽는 중…`);
+      else if (pend.mode !== 'quiz') H.setStatus('📖 천체 설명을 읽어 보세요');
+      else H.setStatus(pend.done === 'fail' ? '📖 정답을 확인하고 닫기를 누르세요' : '📖 천체 설명을 읽고 확인 문제를 맞혀 보세요');
+      return;
+    }
+    if (this.study.open) this.study.hide();
 
     if (need.kind === 'quizAnswer' || need.kind === 'intercept' || need.kind === 'reveal') {
       // 퀴즈 창이 열려 있으면 그대로(새로 들어온 사람은 다시 연다)
