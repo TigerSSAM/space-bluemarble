@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>우주 부루마블</title>
+  <meta name="description" content="중학교 1학년 과학 7단원(태양계) 학습용 3D 보드게임">
+  <link rel="stylesheet" href="css/style.css">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.164.1/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.164.1/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="scene" aria-hidden="true"></div>
+  <div id="loading" class="loading">우주로 떠나는 중…</div>
+
+  <!-- 첫 화면 -->
+  <section id="screen-title" class="screen" hidden>
+    <div class="title-box">
+      <p class="title-kicker">중학교 1학년 과학 7단원 · 태양계</p>
+      <h1 class="title">우주 부루마블</h1>
+      <p class="title-sub">태양계 천체를 사고 탐사 기지를 지어 자산을 불려 보세요!</p>
+      <div class="menu">
+        <button class="btn big primary" data-go="solo">🚀 혼자 하기</button>
+        <button class="btn big" data-go="create">🛰️ 방 만들기</button>
+        <button class="btn big" data-go="join">🔑 방 참여하기</button>
+        <div class="menu-row">
+          <button class="btn" data-go="howto">📖 게임 방법</button>
+          <button class="btn" data-go="settings">⚙️ 설정</button>
+        </div>
+      </div>
+      <div id="best-record" class="best"></div>
+    </div>
+  </section>
+
+  <!-- 혼자 하기 -->
+  <section id="screen-solo" class="screen" hidden>
+    <div class="panel">
+      <h2>혼자 하기</h2>
+      <label class="field">닉네임 <input id="solo-name" maxlength="8" placeholder="최대 8글자"></label>
+      <div class="field">컴퓨터 수
+        <div class="seg" id="solo-ai-count">
+          <button data-v="1">1명</button><button data-v="2">2명</button><button data-v="3" class="on">3명</button>
+        </div>
+      </div>
+      <div class="field">컴퓨터 실력
+        <div class="seg" id="solo-ai-level">
+          <button data-v="easy">쉬움 (정답률 50%)</button><button data-v="normal" class="on">보통 (70%)</button><button data-v="hard">어려움 (90%)</button>
+        </div>
+      </div>
+      <div class="field">라운드 수
+        <div class="seg" id="solo-rounds">
+          <button data-v="8">8</button><button data-v="12" class="on">12</button><button data-v="16">16</button>
+        </div>
+      </div>
+      <div class="row-end">
+        <button class="btn" data-go="title">뒤로</button>
+        <button class="btn primary" id="solo-start">출발!</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 방 만들기 -->
+  <section id="screen-create" class="screen" hidden>
+    <div class="panel">
+      <h2>방 만들기</h2>
+      <label class="field">닉네임 <input id="create-name" maxlength="8" placeholder="최대 8글자"></label>
+      <p class="hint">방을 만들면 6자리 방 코드가 나옵니다. 친구들에게 알려 주세요.</p>
+      <p class="error" id="create-error"></p>
+      <div class="row-end">
+        <button class="btn" data-go="title">뒤로</button>
+        <button class="btn primary" id="create-go">방 만들기</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 방 참여하기 -->
+  <section id="screen-join" class="screen" hidden>
+    <div class="panel">
+      <h2>방 참여하기</h2>
+      <label class="field">방 코드 <input id="join-code" inputmode="numeric" maxlength="6" placeholder="6자리 숫자"></label>
+      <label class="field">닉네임 <input id="join-name" maxlength="8" placeholder="최대 8글자"></label>
+      <p class="error" id="join-error"></p>
+      <div class="row-end">
+        <button class="btn" data-go="title">뒤로</button>
+        <button class="btn primary" id="join-go">들어가기</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 대기실 -->
+  <section id="screen-lobby" class="screen" hidden>
+    <div class="panel wide">
+      <h2>대기실</h2>
+      <div class="room-code-box">
+        <span>방 코드</span>
+        <strong id="lobby-code">------</strong>
+        <button class="btn small" id="lobby-copy">복사</button>
+      </div>
+      <ul id="lobby-players" class="lobby-players"></ul>
+      <div id="lobby-host-opts" class="lobby-opts">
+        <div class="field">라운드 수
+          <div class="seg" id="lobby-rounds"><button data-v="8">8</button><button data-v="12" class="on">12</button><button data-v="16">16</button></div>
+        </div>
+        <label class="field check"><input type="checkbox" id="lobby-negotiation" checked> 통행료 협상 퀴즈 켜기</label>
+        <label class="field check"><input type="checkbox" id="lobby-fill-ai"> 빈자리를 컴퓨터로 채우기</label>
+        <div class="field">컴퓨터 실력
+          <div class="seg" id="lobby-ai-level"><button data-v="easy">쉬움</button><button data-v="normal" class="on">보통</button><button data-v="hard">어려움</button></div>
+        </div>
+      </div>
+      <p class="hint" id="lobby-hint"></p>
+      <div class="row-end">
+        <button class="btn" id="lobby-leave">나가기</button>
+        <button class="btn primary" id="lobby-start" disabled>게임 시작</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 게임 방법 -->
+  <section id="screen-howto" class="screen" hidden>
+    <div class="panel wide howto">
+      <h2>게임 방법 <span id="howto-page" class="muted"></span></h2>
+      <div id="howto-body"></div>
+      <div class="row-end">
+        <button class="btn" id="howto-prev">◀ 이전</button>
+        <button class="btn" id="howto-next">다음 ▶</button>
+        <button class="btn primary" id="howto-close">닫기</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 설정 -->
+  <section id="screen-settings" class="screen" hidden>
+    <div class="panel wide">
+      <h2>설정</h2>
+      <label class="field">구글 시트 CSV 주소
+        <input id="set-csv" placeholder="https://docs.google.com/spreadsheets/d/e/.../pub?output=csv">
+      </label>
+      <p class="hint">구글 시트에서 '파일 → 공유 → 웹에 게시 → CSV'로 얻은 주소를 넣으면 같은 형식(번호, 난이도, 단원, 문제, 보기1(정답)∼보기4, 해설, 쪽)의 문제를 기본 문제 대신 씁니다. 비워 두면 기본 문제(60문항)를 씁니다.</p>
+      <div class="row"><button class="btn small" id="set-csv-test">불러오기 시험</button><span id="set-csv-status" class="hint"></span></div>
+      <div class="field">기본 라운드 수
+        <div class="seg" id="set-rounds"><button data-v="8">8</button><button data-v="12" class="on">12</button><button data-v="16">16</button></div>
+      </div>
+      <label class="field check"><input type="checkbox" id="set-negotiation" checked> 통행료 협상 퀴즈 켜기</label>
+      <label class="field">효과음 볼륨 <input type="range" id="set-sfx" min="0" max="1" step="0.05"></label>
+      <label class="field">배경음 볼륨 <input type="range" id="set-bgm" min="0" max="1" step="0.05"></label>
+      <label class="field check"><input type="checkbox" id="set-light"> 가벼운 모드 (그림자 끄기, 파티클 줄이기, 픽셀 비율 1)</label>
+      <p class="hint" id="set-light-hint"></p>
+      <div class="row-end">
+        <button class="btn primary" id="set-close">저장하고 닫기</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 게임 화면 -->
+  <div id="hud" hidden>
+    <header id="topbar">
+      <div class="tb-item"><span class="tb-label">라운드</span><strong id="tb-round">1/12</strong></div>
+      <div class="tb-item"><canvas id="tb-moon" width="44" height="44"></canvas><div><span class="tb-label">달 위상</span><strong id="tb-moon-name">삭</strong></div></div>
+      <div class="tb-item" id="tb-sun-box"><canvas id="tb-sun" width="44" height="44"></canvas><div><span class="tb-label">태양 활동</span><strong id="tb-sun-name">보통</strong></div></div>
+      <div class="tb-item"><span class="tb-icon">💰</span><div><span class="tb-label">우주 탐사 기금</span><strong id="tb-fund">0C</strong></div></div>
+      <div class="tb-item" id="tb-blood" hidden><span class="tb-icon">🌕</span><div><span class="tb-label">개기 월식</span><strong>달 통행료 3배</strong></div></div>
+    </header>
+    <div id="topright">
+      <button class="icon-btn" id="btn-sound" title="소리 켜기·끄기">🔊</button>
+      <button class="icon-btn" id="btn-settings" title="설정">⚙️</button>
+      <button class="icon-btn" id="btn-view" title="보드 전체 보기">🔭</button>
+    </div>
+    <aside id="players-left" class="players"></aside>
+    <aside id="players-right" class="players"></aside>
+    <div id="status-line"></div>
+    <div id="prompt" hidden></div>
+    <nav id="actionbar">
+      <button class="act" id="act-roll" disabled>🎲 주사위 굴리기</button>
+      <button class="act" id="act-buy" disabled>🏷️ 사기</button>
+      <button class="act" id="act-build" disabled>🏗️ 짓기</button>
+      <button class="act" id="act-end" disabled>⏭️ 넘기기</button>
+      <button class="act" id="act-card" disabled>🃏 보관 카드 쓰기</button>
+      <button class="act" id="act-zodiac" disabled hidden>✨ 별자리 3장 → 300C</button>
+    </nav>
+    <div id="log" aria-live="polite"></div>
+    <div id="scale-note">천체의 크기와 거리는 실제 비율과 다릅니다</div>
+    <button id="skip-btn" hidden>⏩ 건너뛰기</button>
+    <div id="tile-info" hidden></div>
+    <div id="banner"></div>
+    <div id="floaters"></div>
+  </div>
+
+  <!-- 미션 카드 -->
+  <div id="mission" class="overlay" hidden>
+    <p class="mission-title">미션 카드 — 카드를 골라 퀴즈를 맞히면 열려요</p>
+    <div id="mission-cards"></div>
+  </div>
+
+  <!-- 퀴즈 창 -->
+  <div id="quiz" class="overlay" hidden>
+    <div class="quiz-box">
+      <div class="quiz-head">
+        <span id="quiz-kind" class="quiz-kind"></span>
+        <span id="quiz-stars" class="quiz-stars"></span>
+        <span id="quiz-who" class="quiz-who"></span>
+      </div>
+      <div class="quiz-timer"><div id="quiz-bar"></div><span id="quiz-sec">20</span></div>
+      <p id="quiz-q" class="quiz-q"></p>
+      <div id="quiz-choices" class="quiz-choices"></div>
+      <div id="quiz-intercept" class="quiz-intercept" hidden>
+        <span>오답! 가로채기 <strong id="quiz-ic-sec">5</strong>초</span>
+        <button class="btn primary" id="quiz-buzz">✋ 가로채기 (스페이스바)</button>
+      </div>
+      <div id="quiz-reveal" class="quiz-reveal" hidden></div>
+      <p id="quiz-foot" class="quiz-foot"></p>
+    </div>
+  </div>
+
+  <!-- 카드 뒤집기(우주 사건, 미션 결과, 별자리) -->
+  <div id="cardshow" class="overlay" hidden>
+    <div class="flip"><div class="flip-inner"><div class="flip-back"></div><div class="flip-front"></div></div></div>
+    <p class="cardshow-hint">클릭하면 넘어가요</p>
+  </div>
+
+  <!-- 일식·월식 -->
+  <div id="eclipse" class="overlay" hidden>
+    <canvas id="eclipse-canvas" width="640" height="420"></canvas>
+    <p id="eclipse-text"></p>
+  </div>
+
+  <!-- 룰렛(일식·월식, 동전) -->
+  <div id="roulette" class="overlay" hidden><div class="roulette-box"><p id="roulette-title"></p><div id="roulette-face"></div><p id="roulette-result"></p></div></div>
+
+  <!-- 끝 화면 -->
+  <section id="screen-end" class="screen" hidden>
+    <div class="panel wide end">
+      <h2 id="end-title">게임 끝!</h2>
+      <p id="end-reason" class="muted"></p>
+      <table class="rank"><thead><tr><th>순위</th><th>플레이어</th><th>총자산</th><th>정답률</th></tr></thead><tbody id="end-rank"></tbody></table>
+      <h3>틀린 문제 다시 보기</h3>
+      <div id="end-tabs" class="seg"></div>
+      <div id="end-wrong" class="wrong-list"></div>
+      <div class="row-end">
+        <button class="btn" id="end-home">처음 화면</button>
+        <button class="btn primary" id="end-again">다시 하기</button>
+      </div>
+    </div>
+  </section>
+
+  <div id="bubble" hidden></div>
+  <div id="toast"></div>
+  <div id="flash"></div>
+  <div id="modal" class="overlay" hidden><div class="panel"><p id="modal-text"></p><div class="row-end"><button class="btn primary" id="modal-ok">확인</button></div></div></div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
