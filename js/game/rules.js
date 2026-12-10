@@ -6,7 +6,7 @@ import {
   ECONOMY, TILES, GROUPS, MOON_PHASES, SUN_STAGES, CONQUEST_TILES,
   BOARD_SIZE, JAIL_TILE, DANURI_TILE, COMET_TILE, AI_LEVELS, BLACKHOLE_TILE, TIMEWARP_TILE,
 } from '../data/board.js';
-import { EVENT_CARDS, MISSION_CARDS, ZODIAC, findMissionCard, findEventCard } from '../data/cards.js';
+import { EVENT_CARDS, MISSION_CARDS, MISSION_TRAPS, ZODIAC, findMissionCard, findEventCard } from '../data/cards.js';
 import { publicQuiz } from './state.js';
 import { STUDY, STUDY_FINE } from '../data/study.js';
 
@@ -146,16 +146,78 @@ export function whoMustAct(s) {
   return { kind: 'none', actors: [] };
 }
 
-// 주사위를 굴려야 하는 순간(제한 시간이 있는 굴림): 보통 굴림, 더블 뒤 한 번 더, 블랙홀 탈출, 순서 정하기.
+// 제한 시간이 있는 결정(기본 5초). 퀴즈 답은 따로 20초를 잰다(문제를 읽어야 해서).
+// 천체 설명 카드: 닫기 버튼이 켜진 뒤 5초(선생님이 정한 '읽는 시간'이 있으면 그만큼 더), 확인 문제는 퀴즈처럼 20초.
 // key가 같으면 같은 기다림이다(순서 정하기는 다른 사람이 굴려도 시간이 다시 시작되지 않는다)
-export function rollNeed(s) {
+const TIMED_KINDS = ['roll', 'act', 'buy', 'toll', 'jail', 'blackHole', 'danuriBoard', 'danuriPick', 'adjust', 'missionPick', 'target', 'discard', 'study'];
+
+export function timedNeed(s) {
   if (!s || s.phase === 'gameover') return null;
-  if (s.phase === 'order' && s.orderRoll) return { type: 'orderRoll', key: `order:${s.orderRoll.round}` };
-  if (!s.pending) return null;
-  if (s.phase === 'roll' && s.pending.kind === 'roll') return { type: 'roll', key: `roll:${s.version}` };
-  if (s.phase === 'act' && s.turn && s.turn.extraRoll) return { type: 'roll', key: `roll:${s.version}` };
-  if (s.phase === 'blackHole') return { type: 'bhRoll', key: `bh:${s.version}` };
-  return null;
+  if (s.phase === 'order' && s.orderRoll) return { kind: 'order', key: `order:${s.orderRoll.round}`, seconds: E.actSeconds };
+  const need = whoMustAct(s);
+  if (!TIMED_KINDS.includes(need.kind) || !need.actors[0]) return null;
+  let seconds = E.actSeconds;
+  if (need.kind === 'study') {
+    const pend = s.pending;
+    // 확인 문제는 한 번 틀려도 시간이 이어진다(20초 안에 맞혀야 함)
+    if (pend.mode === 'quiz' && !pend.done) return { kind: 'study', key: `studyQuiz:${pend.id}`, seconds: E.quizSeconds };
+    if (pend.mode === 'timed') seconds += pend.seconds || 0;
+  }
+  return { kind: need.kind, key: `${need.kind}:${s.version}`, seconds };
+}
+
+// 시간이 다 됐을 때 대신 할 행동. 굴리기·넘기기는 그대로 하고, 여러 개 중 고르는 것은 무작위로 고른다.
+// 천체 설명 카드의 확인 문제는 시간이 지나면 틀린 것으로 한다
+export function autoChoice(s, pid, rnd = Math.random) {
+  const need = whoMustAct(s);
+  if (!need.actors.includes(pid)) return null;
+  const p = playerById(s, pid);
+  if (!p) return null;
+  const pend = s.pending || {};
+  const one = (arr) => arr[Math.min(arr.length - 1, Math.floor(rnd() * arr.length))];
+  const at = s.version;
+  const base = { pid, auto: true, at };
+  switch (need.kind) {
+    case 'order': return { pid, auto: true, type: 'orderRoll', round: s.orderRoll.round };
+    case 'roll': return { ...base, type: 'roll' };
+    case 'blackHole': return { ...base, type: 'bhRoll' };
+    case 'act': return { ...base, type: s.turn && s.turn.extraRoll ? 'roll' : 'endTurn' };
+    case 'buy': {
+      const opts = ['pass'];
+      if (p.cash >= TILES[p.pos].price) opts.push('buy');
+      return { ...base, type: one(opts) };
+    }
+    case 'toll': {
+      const opts = ['tollPay'];
+      if (s.settings.negotiation) opts.push('tollQuiz');
+      if (p.zodiac.length) opts.push('tollZodiac');
+      if (p.cards.includes('tollPass')) opts.push('tollPass');
+      return { ...base, type: one(opts) };
+    }
+    case 'jail': {
+      const opts = ['jailRoll', 'jailQuiz'];
+      if (p.cash >= E.jailFee) opts.push('jailPay');
+      return { ...base, type: one(opts) };
+    }
+    case 'danuriBoard': return { ...base, type: 'danuriBoard', yes: rnd() < 0.5 };
+    case 'danuriPick': {
+      const tiles = [];
+      for (let i = 0; i < BOARD_SIZE; i++) if (i !== p.pos) tiles.push(i);
+      return { ...base, type: 'danuriPick', tile: one(tiles) };
+    }
+    case 'adjust': return { ...base, type: 'adjust', delta: one([-1, 0, 1].filter((d) => pend.sum + d >= 1)) };
+    case 'missionPick': return { ...base, type: 'missionPick', slot: one([0, 1, 2]) };
+    case 'target': return pend.options && pend.options.length ? { ...base, type: 'target', value: one(pend.options) } : null;
+    case 'study': {
+      if (pend.mode === 'quiz' && !pend.done) return { ...base, type: 'studyTimeout' };
+      return { ...base, type: 'studyClose' };
+    }
+    case 'discard': {
+      const owner = playerById(s, pend.actor);
+      return owner && owner.cards.length ? { ...base, type: 'discard', index: Math.floor(rnd() * owner.cards.length) % owner.cards.length } : null;
+    }
+    default: return null;
+  }
 }
 
 // ───────────────────────── 메인 함수 ─────────────────────────
@@ -245,6 +307,11 @@ function handle(env) {
 
   if (a.type === 'orderRoll') return handleOrderRoll(env);
 
+  // 시간이 다 돼 대신 고른 행동은 모두에게 알린다(굴리기는 주사위 연출에서 따로 알림)
+  if (a.auto && !['roll', 'bhRoll'].includes(a.type)) {
+    env.ev.push({ t: 'autoPick', pid: a.pid, type: a.type, tile: a.tile, slot: a.slot, yes: a.yes, delta: a.delta, value: a.value });
+  }
+
   // 퀴즈 관련 행동
   if (['answer', 'buzz', 'interceptEnd', 'quizTimeout', 'continue'].includes(a.type)) {
     return handleQuizAction(env);
@@ -259,6 +326,7 @@ function handle(env) {
   switch (a.type) {
     case 'studyClose':
     case 'studyAnswer':
+    case 'studyTimeout':
       return handleStudy(env, p);
 
     case 'roll':
@@ -381,10 +449,19 @@ function handle(env) {
 
     case 'missionPick': {
       if (s.phase !== 'missionPick') return fail(env, '미션 카드 단계가 아님');
-      const tier = [1, 2, 3].includes(a.tier) ? a.tier : 1;
-      env.ev.push({ t: 'missionPick', pid: p.id, tier });
+      const slot = Number(a.slot);
+      if (![0, 1, 2].includes(slot)) return fail(env, '미션 카드를 골라 주세요');
+      // 3장 중 1장이 불이익 카드. 고른 뒤에 정해도 확률은 같고, 상태를 들여다봐도 미리 알 수 없다
+      const trap = env.R() < 1 / 3;
+      const others = [0, 1, 2].filter((x) => x !== slot);
+      const trapSlot = trap ? slot : others[Math.min(1, Math.floor(env.R() * 2))];
+      env.ev.push({ t: 'missionPick', pid: p.id, slot, trapSlot });
       s.pending = null;
-      startQuiz(env, { kind: 'mission', actor: p.id, levels: [tier], unit: null, tier, resume: 'landing' });
+      if (trap) {
+        applyMissionTrap(env, p, pick(env, MISSION_TRAPS).key);
+        return true;
+      }
+      startQuiz(env, { kind: 'mission', actor: p.id, levels: null, unit: null, resume: 'landing' });
       return true;
     }
 
@@ -820,6 +897,11 @@ function handleStudy(env, p) {
     closeStudy(env, p, pend.done === 'fail' ? 'fail' : 'close');
     return true;
   }
+  if (a.type === 'studyTimeout') {
+    if (pend.mode !== 'quiz' || pend.done) return fail(env, '지금은 시간 초과가 아니에요');
+    failStudy(env, p, -1, true);
+    return true;
+  }
   if (pend.mode !== 'quiz' || pend.done) return fail(env, '지금은 답할 수 없어요');
   const choice = Number.isInteger(a.choice) && a.choice >= 0 && a.choice < 4 ? a.choice : -1;
   if (choice < 0 || pend.tries.includes(choice)) return fail(env, '고를 수 없는 보기예요');
@@ -837,22 +919,34 @@ function handleStudy(env, p) {
     ev.push({ t: 'studyResult', pid: p.id, tile: pend.tile, choice, correct: false, misses: pend.misses });
     return true;
   }
-  // 2번 연속 오답 → 코인을 무작위로 잃는다(우주 탐사 기금으로)
+  failStudy(env, p, choice, false);
+  return true;
+}
+
+// 확인 문제 실패(2번 연속 오답 또는 20초 초과): 코인을 무작위로 잃고(우주 탐사 기금으로),
+// 닫은 뒤 이 칸에서는 땅을 사거나 건물을 지을 수 없다
+function failStudy(env, p, choice, timeout) {
+  const { s, ev } = env;
+  const pend = s.pending;
+  const info = STUDY[pend.tile];
+  const answer = pend.order.indexOf(0);
   const n = Math.floor((STUDY_FINE.max - STUDY_FINE.min) / STUDY_FINE.step) + 1;
   const fine = STUDY_FINE.min + Math.min(n - 1, Math.floor(env.R() * n)) * STUDY_FINE.step;
   pend.done = 'fail';
   pend.fine = fine;
-  ev.push({ t: 'studyResult', pid: p.id, tile: pend.tile, choice, answer, correct: false, misses: pend.misses, fine });
-  log(env, `${p.name}: ${info.name} 확인 문제 2번 연속 오답 → ${fine}C를 잃음`);
-  charge(env, p, fine, 'fund', `${info.name} 확인 문제 2번 오답`);
-  if (s.phase === 'gameover') return true;
+  pend.timeout = timeout;
+  const why = timeout ? '시간 초과' : '2번 연속 오답';
+  ev.push({ t: 'studyResult', pid: p.id, tile: pend.tile, choice, answer, correct: false, misses: pend.misses, fine, timeout });
+  log(env, `${p.name}: ${info.name} 확인 문제 ${why} → ${fine}C를 잃음`);
+  charge(env, p, fine, 'fund', `${info.name} 확인 문제 ${why}`);
+  if (s.phase === 'gameover') return;
   if (p.bankrupt) { s.pending = null; finishLanding(env); }
-  return true;
 }
 
 function closeStudy(env, p, how) {
   const { s, ev } = env;
   const pend = s.pending;
+  if (how === 'fail' && s.turn) s.turn.studyFail = pend.tile;
   s.pending = null;
   ev.push({ t: 'studyClose', pid: p.id, tile: pend.tile, how });
   resolveTile(env);
@@ -864,6 +958,12 @@ function landProperty(env, p, tile) {
   if (tile.key === 'comet' && !s.turn.cometUsed) s.turn.cometPending = true;
 
   if (!st.owner) {
+    if (s.turn && s.turn.studyFail === tile.id) {
+      ev.push({ t: 'studyNoBuy', pid: p.id, tile: tile.id });
+      log(env, `${p.name}: 확인 문제를 못 맞혀 ${tile.name}을(를) 살 수 없음`);
+      finishLanding(env);
+      return;
+    }
     if (p.cash >= tile.price) {
       s.phase = 'buy';
       s.pending = { kind: 'buy', actor: p.id, tile: tile.id, price: tile.price };
@@ -989,7 +1089,7 @@ function finishLanding(env) {
     t.cometPending = false;
   }
   t.extraRoll = extra;
-  t.canBuild = !t.built && canBuildOn(s, p, p.pos);
+  t.canBuild = !t.built && canBuildOn(s, p, p.pos) && t.studyFail !== p.pos;
   s.phase = 'act';
   s.pending = { kind: 'act', actor: p.id };
   s.quiz = null;
@@ -1381,7 +1481,6 @@ function startQuiz(env, opt) {
     explain: q.explain,
     page: q.page,
     stage: 'answer',
-    tier: opt.tier || null,
     interceptor: null,
     result: null,
     reward: null,
@@ -1493,10 +1592,9 @@ function submitAnswer(env, pid, choice) {
   q.result = { pid, choice, correct };
 
   if (q.kind === 'mission') {
-    const tier = q.tier;
     if (q.stage === 'answer') {
       if (correct) {
-        const card = pick(env, MISSION_CARDS[tier]);
+        const card = pick(env, MISSION_CARDS);
         q.reward = { to: pid, key: card.key };
         q.stage = 'reveal';
         ev.push({ t: 'quizReveal', quizId: q.id, kind: q.kind, correct: true, chosen: choice, by: pid, ...revealPayload(q), reward: q.reward });
@@ -1504,9 +1602,9 @@ function submitAnswer(env, pid, choice) {
         return true;
       }
       const p = playerById(s, pid);
-      ev.push({ t: 'quizWrong', quizId: q.id, pid, chosen: choice, tier });
-      log(env, `${p.name}: 오답${choice < 0 ? '(시간 초과)' : ''}`);
-      if (tier === 3) charge(env, p, E.tier3FailFee, 'fund', '★★★ 오답');
+      ev.push({ t: 'quizWrong', quizId: q.id, pid, chosen: choice, fee: E.missionFailFee });
+      log(env, `${p.name}: 오답${choice < 0 ? '(시간 초과)' : ''} → ${E.missionFailFee}C를 기금에`);
+      charge(env, p, E.missionFailFee, 'fund', `미션 ${choice < 0 ? '시간 초과' : '오답'}`);
       if (s.phase === 'gameover') return true;
       const others = activePlayers(s).filter((x) => x.id !== q.actor);
       if (others.length) {
@@ -1521,7 +1619,7 @@ function submitAnswer(env, pid, choice) {
     if (q.stage === 'interceptAnswer') {
       const p = playerById(s, pid);
       if (correct) {
-        const card = pick(env, MISSION_CARDS[tier]);
+        const card = pick(env, MISSION_CARDS);
         q.reward = { to: pid, key: card.key };
         log(env, `${p.name}: 가로채기 성공! 미션 카드 '${card.name}'`);
       } else {
@@ -1655,6 +1753,52 @@ function doResume(env, resume) {
 
 function terrestrialUpgradable(s, pid) {
   return GROUPS.terrestrial.members.filter((i) => s.tiles[i].owner === pid && s.tiles[i].level < 3);
+}
+
+// 불이익 카드(미션 카드 3장 중 1장). 미션 칸에 멈췄을 때만 나오므로 끝나면 칸 처리를 마친다
+function applyMissionTrap(env, p, key) {
+  const { s, ev } = env;
+  const card = findMissionCard(key);
+  ev.push({ t: 'missionTrap', pid: p.id, key });
+  log(env, `${p.name}: 불이익 카드 '${card.name}' — ${card.text}`);
+  switch (key) {
+    case 'spaceDebris':
+      charge(env, p, card.amount, 'fund', card.name);
+      break;
+    case 'fuelLeak':
+      moveSteps(env, p, card.steps, -1);
+      landOn(env);
+      return;
+    case 'commLoss':
+      sendToJail(env, p);
+      break;
+    case 'asteroidHit': {
+      const target = cheapestFragile(s, p.id);
+      if (target != null) {
+        const st = s.tiles[target];
+        const kind = buildingKind(target, st.level);
+        st.level -= 1;
+        ev.push({ t: 'demolish', pid: p.id, tile: target, kind, level: st.level });
+        log(env, `${p.name}: 소행성 충돌로 ${TILES[target].name}의 ${BUILDING_NAMES[kind]} 철거`);
+      } else {
+        charge(env, p, card.amount, 'fund', card.name);
+      }
+      break;
+    }
+    case 'lostCargo':
+      if (p.cards.length) {
+        const [gone] = p.cards.splice(Math.min(p.cards.length - 1, Math.floor(env.R() * p.cards.length)), 1);
+        ev.push({ t: 'cardDiscard', pid: p.id, key: gone, lost: true });
+        log(env, `${p.name}: 보관 카드 '${findMissionCard(gone).name}'을(를) 잃음`);
+      } else {
+        charge(env, p, card.amount, 'fund', card.name);
+      }
+      break;
+    default:
+      break;
+  }
+  if (s.phase === 'gameover') return;
+  finishLanding(env);
 }
 
 function applyMissionCard(env, pid, key, resume) {

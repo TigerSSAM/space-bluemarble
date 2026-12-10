@@ -25,42 +25,36 @@ export const EVENT_CARDS = [
     text: '아무 일도 없다. "명왕성은 여전히 왜소 행성이다."', link: '왜소 행성 (226쪽)', fx: 'none' },
 ];
 
-// use: now(바로) | keep(보관)
-export const MISSION_CARDS = {
-  1: [
-    { key: 'supplyShip', name: '보급선 도착', text: '+100C', use: 'now', amount: 100 },
-    { key: 'freeRover', name: '탐사 로봇 무료 설치', text: '내 지구형 행성 1곳에 탐사 로봇(이미 있으면 다음 단계). 지구형 행성이 없으면 +50C', use: 'now', fallback: 50 },
-    { key: 'cometBoost', name: '혜성 꼬리 부스터', text: '주사위 한 번 더', use: 'now' },
-    { key: 'plutoSouvenir', name: '명왕성 기념품', text: '+30C ("행성은 못 됐지만 기념품은 팔린다")', use: 'now', amount: 30 },
-  ],
-  2: [
-    { key: 'weatherForecast', name: '우주 기상 예보', text: '손해를 보는 우주 사건 카드 1회 무효', use: 'keep', when: '자동 발동' },
-    { key: 'tollPass', name: '통행료 면제권', text: '통행료 1회 면제', use: 'keep', when: '통행료를 낼 때' },
-    { key: 'danuriTicket', name: '다누리 탑승권', text: '원하는 칸으로 이동', use: 'keep', when: '내 턴 시작에 사용' },
-    { key: 'orbitFix', name: '궤도 수정', text: '주사위 합에 1을 더하거나 뺌', use: 'keep', when: '주사위 결과 직후 사용' },
-    { key: 'solarFilter', name: '태양 필터 장착', text: '태양을 안전하게 관측해 +150C', use: 'now', amount: 150 },
-  ],
-  3: [
-    { key: 'flareAlert', name: '플레어 경보 발령', text: '상대 1명을 통신 두절 구역으로 보냄', use: 'now' },
-    { key: 'planetSwap', name: '행성 교환 협정', text: '내 땅 1곳과 상대 땅 1곳을 건물째 맞바꿈', use: 'now' },
-    { key: 'eclipseExpedition', name: '개기 일식 원정대', text: '다른 플레이어 모두에게서 50C씩 받음', use: 'now', amount: 50 },
-    { key: 'cityApproval', name: '우주 도시 승인', text: '내 지구형 행성 1곳의 건물을 2단계 무료로 올림', use: 'now' },
-    { key: 'fundJackpot', name: '기금 잭팟', text: '우주 탐사 기금에 쌓인 돈을 모두 받음', use: 'now' },
-  ],
-};
+// 미션 카드: 난이도 없이 잠긴 카드 3장 중 1장을 고른다. 3장 중 1장은 불이익 카드(고르면 바로 적용).
+// 나머지는 퀴즈를 맞히면 아래 보상 중 1장이 무작위로 나온다. use: now(바로) | keep(보관)
+export const MISSION_CARDS = [
+  { key: 'supplyShip', name: '보급선 도착', text: '+100C', use: 'now', amount: 100 },
+  { key: 'freeRover', name: '탐사 로봇 무료 설치', text: '내 지구형 행성 1곳에 탐사 로봇(이미 있으면 다음 단계). 지구형 행성이 없으면 +50C', use: 'now', fallback: 50 },
+  { key: 'cometBoost', name: '혜성 꼬리 부스터', text: '주사위 한 번 더', use: 'now' },
+  { key: 'plutoSouvenir', name: '명왕성 기념품', text: '+30C ("행성은 못 됐지만 기념품은 팔린다")', use: 'now', amount: 30 },
+  { key: 'weatherForecast', name: '우주 기상 예보', text: '손해를 보는 우주 사건 카드 1회 무효', use: 'keep', when: '자동 발동' },
+  { key: 'tollPass', name: '통행료 면제권', text: '통행료 1회 면제', use: 'keep', when: '통행료를 낼 때' },
+  { key: 'danuriTicket', name: '다누리 탑승권', text: '원하는 칸으로 이동', use: 'keep', when: '내 턴 시작에 사용' },
+  { key: 'orbitFix', name: '궤도 수정', text: '주사위 합에 1을 더하거나 뺌', use: 'keep', when: '주사위 결과 직후 사용' },
+  { key: 'solarFilter', name: '태양 필터 장착', text: '태양을 안전하게 관측해 +150C', use: 'now', amount: 150 },
+  { key: 'flareAlert', name: '플레어 경보 발령', text: '상대 1명을 통신 두절 구역으로 보냄', use: 'now' },
+  { key: 'planetSwap', name: '행성 교환 협정', text: '내 땅 1곳과 상대 땅 1곳을 건물째 맞바꿈', use: 'now' },
+  { key: 'eclipseExpedition', name: '개기 일식 원정대', text: '다른 플레이어 모두에게서 50C씩 받음', use: 'now', amount: 50 },
+  { key: 'cityApproval', name: '우주 도시 승인', text: '내 지구형 행성 1곳의 건물을 2단계 무료로 올림', use: 'now' },
+  { key: 'fundJackpot', name: '기금 잭팟', text: '우주 탐사 기금에 쌓인 돈을 모두 받음', use: 'now' },
+];
 
-export const TIER_INFO = {
-  1: { stars: '★', color: '#2dd4bf', name: '청록' },
-  2: { stars: '★★', color: '#a78bfa', name: '보라' },
-  3: { stars: '★★★', color: '#fbbf24', name: '금색' },
-};
+// 불이익 카드: 미션 카드 3장 중 1장
+export const MISSION_TRAPS = [
+  { key: 'spaceDebris', name: '우주 쓰레기 충돌', text: '탐사선 수리비 100C를 우주 탐사 기금에 냄', amount: 100 },
+  { key: 'fuelLeak', name: '연료 누출', text: '3칸 뒤로', steps: 3 },
+  { key: 'commLoss', name: '통신 장비 고장', text: '통신 두절 구역으로 이동' },
+  { key: 'asteroidHit', name: '소행성 충돌', text: '내 건물 1개 철거(가장 싼 것부터, 없으면 50C를 기금에)', amount: 50 },
+  { key: 'lostCargo', name: '보급품 분실', text: '보관 카드 1장을 잃음(없으면 50C를 기금에)', amount: 50 },
+];
 
 export function findMissionCard(key) {
-  for (const tier of [1, 2, 3]) {
-    const c = MISSION_CARDS[tier].find((x) => x.key === key);
-    if (c) return { ...c, tier };
-  }
-  return null;
+  return MISSION_CARDS.find((x) => x.key === key) || MISSION_TRAPS.find((x) => x.key === key) || null;
 }
 
 export function findEventCard(key) {

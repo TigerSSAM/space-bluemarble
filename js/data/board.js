@@ -4,7 +4,7 @@ export const ECONOMY = {
   startMoney: 1500,          // 시작 자금
   passStart: 200,            // 지구 기지를 지나갈 때
   stopStart: 300,            // 지구 기지에 정확히 멈출 때
-  roundOptions: [8, 12, 16], // 라운드 선택지
+  roundOptions: [8, 12, 16, 20], // 라운드 선택지
   defaultRounds: 12,
   maxPlayers: 4,
 
@@ -25,7 +25,7 @@ export const ECONOMY = {
   coronaReward: 100,     // 코로나 관측 찬스 정답
   zodiacExchange: 300,   // 서로 다른 별자리 3장 교환
   interceptFailFee: 50,  // 가로채기 실패
-  tier3FailFee: 50,      // ★★★ 오답
+  missionFailFee: 50,    // 미션 카드 퀴즈 오답(시간 초과 포함)
   maxStoredCards: 2,     // 보관 카드 최대 장수
 
   eclipseSuccess: [5, 6],  // 일식·월식 룰렛: 주사위 1개가 이 숫자면 일어남
@@ -38,8 +38,8 @@ export const ECONOMY = {
   interceptSeconds: 5,     // 가로채기 대기 시간
   revealSeconds: 4,        // 정답·해설 자동 넘김
   disconnectWaitSeconds: 30, // 연결이 끊긴 뒤 컴퓨터가 대신 두기까지(끊긴 뒤 한 번만 기다림)
-  rollSeconds: 5,          // 주사위 굴리기 제한 시간. 지나면 자동으로 굴림
-  rollGraceOnline: 3,      // 온라인 방: 그 사람 화면이 멈췄을 때 방장이 대신 굴리기까지 더 기다리는 시간
+  actSeconds: 5,           // 차례 중 모든 결정(굴리기·사기·넘기기·카드 고르기…)의 제한 시간. 지나면 자동(고르는 것은 무작위)
+  actGraceOnline: 3,       // 온라인 방: 그 사람 화면이 멈췄을 때 방장이 대신 고르기까지 더 기다리는 시간
 };
 
 export const MOON_PHASES = [
@@ -177,9 +177,9 @@ export const PLAYER_COLORS = [
 ];
 
 export const AI_LEVELS = {
-  easy: { name: '쉬움', accuracy: 0.5, tier: 1 },
-  normal: { name: '보통', accuracy: 0.7, tier: 2 },
-  hard: { name: '어려움', accuracy: 0.9, tier: 3 },
+  easy: { name: '쉬움', accuracy: 0.5 },
+  normal: { name: '보통', accuracy: 0.7 },
+  hard: { name: '어려움', accuracy: 0.9 },
 };
 
 export const AI_RULES = {
@@ -187,5 +187,4 @@ export const AI_RULES = {
   buildKeepCash: 400,   // 짓고 나서 현금이 이보다 많이 남을 때만 짓는다
   negotiateMinAcc: 0.7, // 정답률이 이 이상일 때만 통행료 협상
   interceptChance: 0.5, // 가로채기 시도 확률
-  otherTierChance: 0.2, // 가끔 다른 등급 선택
 };

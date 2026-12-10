@@ -55,7 +55,7 @@
             "once": { ".validate": "newData.isBoolean()" },
             "$other": { ".validate": false }
           },
-          "rounds": { ".validate": "newData.val() === 8 || newData.val() === 12 || newData.val() === 16" },
+          "rounds": { ".validate": "newData.val() === 8 || newData.val() === 12 || newData.val() === 16 || newData.val() === 20" },
           "negotiation": { ".validate": "newData.isBoolean()" },
           "light": { ".validate": "newData.isBoolean()" },
           "solo": { ".validate": "newData.isBoolean()" },

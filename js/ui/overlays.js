@@ -1,6 +1,6 @@
 // 퀴즈 창, 미션 카드, 카드 뒤집기, 별자리, 일식·월식, 룰렛
 import { ECONOMY, MOON_PHASES } from '../data/board.js';
-import { TIER_INFO, MISSION_CARDS, findMissionCard, findEventCard, ZODIAC, ZODIAC_SHAPES } from '../data/cards.js';
+import { findMissionCard, findEventCard, ZODIAC, ZODIAC_SHAPES } from '../data/cards.js';
 import { sfx } from '../audio/sfx.js';
 import { anim } from '../three/anim.js';
 import { esc } from './hud.js';
@@ -139,15 +139,18 @@ export class StudyView {
       list.appendChild(b);
     });
     const msg = $('study-msg');
+    const land = pend.tile !== 0; // 지구 기지(0번)는 땅이 아니다
     if (pend.done === 'fail') {
       msg.className = 'study-msg no';
-      msg.textContent = `❌ 2번 연속 틀려서 ${pend.fine || 0}C를 잃었어요. 정답을 확인하고 닫으세요.`;
+      msg.textContent = `❌ ${pend.timeout ? `${ECONOMY.quizSeconds}초가 지나` : '2번 연속 틀려서'} ${pend.fine || 0}C를 잃었어요.${land ? ' 이번에는 이 땅을 사거나 지을 수 없어요.' : ''} 정답을 확인하고 닫으세요.`;
     } else if (pend.misses === 1) {
       msg.className = 'study-msg no';
       msg.textContent = this.mine ? '❌ 틀렸어요! 설명을 다시 읽고 한 번 더 골라 보세요. (또 틀리면 코인을 잃어요)' : '❌ 틀렸어요! 한 번 더 도전 중…';
     } else {
       msg.className = 'study-msg';
-      msg.textContent = this.mine ? '설명을 읽고 확인 문제를 맞히면 닫혀요 (1∼4 키)' : `${this.who}이(가) 확인 문제를 푸는 중…`;
+      msg.textContent = this.mine
+        ? `설명을 읽고 ${ECONOMY.quizSeconds}초 안에 확인 문제를 맞혀요${land ? '. 맞혀야 이 땅을 사거나 지을 수 있어요' : ''} (1∼4 키)`
+        : `${this.who}이(가) 확인 문제를 푸는 중…`;
     }
   }
 
@@ -261,7 +264,7 @@ export class QuizView {
     this.quiz = quiz;
     $('quiz').hidden = false;
     $('quiz').classList.toggle('with-card', tierCard);
-    const stars = quiz.kind === 'mission' ? TIER_INFO[quiz.tier].stars : '★'.repeat(quiz.level);
+    const stars = quiz.kind === 'mission' ? '' : '★'.repeat(quiz.level || 0);
     $('quiz-kind').textContent = KIND_NAMES[quiz.kind] || '퀴즈';
     $('quiz-stars').textContent = stars ? `난이도 ${stars}` : '';
     $('quiz-who').textContent = who || '';
@@ -398,42 +401,65 @@ export class MissionView {
     this.onPick = null;
   }
 
-  // 잠긴 카드 3장이 떠오른다
+  // 똑같이 생긴 잠긴 카드 3장이 떠오른다(1장은 불이익 카드)
   show(choosing) {
     const box = $('mission-cards');
     box.innerHTML = '';
-    for (const tier of [1, 2, 3]) {
+    for (const slot of [0, 1, 2]) {
       const el = document.createElement('div');
-      el.className = `mcard t${tier}`;
-      el.dataset.tier = tier;
+      el.className = 'mcard';
+      el.dataset.slot = slot;
       el.innerHTML = `
-        <div class="face back"><div class="lock">🔒</div><div class="stars">${TIER_INFO[tier].stars}</div><div class="label">${['쉬움', '보통', '어려움'][tier - 1]}${tier === 3 ? ' · 틀리면 -50C' : ''}</div></div>
+        <div class="face back"><div class="lock">🔒</div><div class="qmark">?</div><div class="label">미션 카드 ${slot + 1}</div></div>
         <div class="face front"></div>`;
       el.onclick = () => {
         if (!$('mission').classList.contains('choosing') || !this.onPick) return;
         const f = this.onPick;
         this.onPick = null;
-        f(tier);
+        f(slot);
       };
       box.appendChild(el);
     }
     $('mission').hidden = false;
     $('mission').classList.toggle('choosing', !!choosing);
     $('mission').querySelector('.mission-title').textContent = choosing
-      ? '미션 카드 — 카드를 골라 퀴즈를 맞히면 열려요'
+      ? '미션 카드 — 3장 중 1장을 고르세요 (1장은 불이익 카드!)'
       : '미션 카드 — 고르는 중…';
     sfx.mission();
   }
 
-  // 고른 카드가 가운데로 커진다
-  async choose(tier) {
+  // 고른 카드가 가운데로 커진다. 고르지 않은 카드 중 불이익 카드가 있었으면 잠깐 뒤집어 보여 준다
+  async choose(slot, trapSlot) {
     if ($('mission').hidden) this.show(false);
     $('mission').classList.remove('choosing');
+    let peek = null;
     for (const el of $('mission-cards').children) {
-      if (Number(el.dataset.tier) === tier) el.classList.add('chosen');
-      else el.classList.add('gone');
+      const i = Number(el.dataset.slot);
+      if (i === slot) el.classList.add('chosen');
+      else if (i === trapSlot) {
+        peek = el;
+        const front = el.querySelector('.front');
+        front.classList.add('trap');
+        front.innerHTML = '<div class="trap-ic">⚠️</div><div class="card-name">불이익 카드</div><div class="card-text">여기 있었어요!</div>';
+        el.classList.add('peek');
+      } else el.classList.add('gone');
     }
-    await sleep(450);
+    await sleep(peek ? 1100 : 450);
+    if (peek) { peek.classList.add('gone'); await sleep(300); }
+  }
+
+  // 고른 카드가 불이익 카드: 뒤집혀 빨갛게 보인다
+  async trap(key) {
+    const el = this.chosenEl();
+    const card = findMissionCard(key);
+    if (el && card) {
+      const front = el.querySelector('.front');
+      front.classList.add('trap');
+      front.innerHTML = `<div class="trap-ic">⚠️</div><div class="card-name">${esc(card.name)}</div><div class="card-text">${esc(card.text)}</div><div class="card-use">불이익 카드</div>`;
+      el.classList.add('flipped');
+    }
+    await sleep(2200);
+    this.hide();
   }
 
   chosenEl() {
@@ -524,7 +550,7 @@ export async function showMissionCardResult(key, who) {
   const flip = document.querySelector('#cardshow .flip');
   flip.classList.add('on');
   document.querySelector('#cardshow .flip-front').innerHTML = `
-    <div class="ic">${TIER_INFO[c.tier].stars}</div>
+    <div class="ic">🃏</div>
     <div class="nm">${esc(c.name)}</div>
     <div class="tx">${esc(c.text)}</div>
     <div class="lk">${esc(who)} · ${c.use === 'keep' ? `보관 카드 (${esc(c.when)})` : '바로 사용'}</div>`;
@@ -736,4 +762,3 @@ export function moonPhaseName(i) {
   return MOON_PHASES[i].name;
 }
 
-export { MISSION_CARDS };

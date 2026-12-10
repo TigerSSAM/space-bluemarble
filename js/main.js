@@ -438,7 +438,7 @@ const STUDY_HINTS = {
   off: '천체 칸에 멈춰도 설명 카드를 띄우지 않아요.',
   instant: '설명 카드가 뜨고, 학생이 바로 닫을 수 있어요.',
   timed: '정한 시간이 지나야 닫기 버튼이 켜져요. 그동안 설명을 읽게 돼요.',
-  quiz: `설명 아래의 확인 문제를 맞혀야 닫혀요. 2번 연속 틀리면 코인 ${STUDY_FINE.min}∼${STUDY_FINE.max}C를 무작위로 잃고(우주 탐사 기금으로), 정답을 확인한 뒤 닫아요.`,
+  quiz: `설명 아래의 확인 문제를 ${ECONOMY.quizSeconds}초 안에 맞혀야 그 칸의 땅을 사거나 건물을 지을 수 있어요. 2번 연속 틀리거나 시간이 지나면 코인 ${STUDY_FINE.min}∼${STUDY_FINE.max}C를 무작위로 잃고(우주 탐사 기금으로), 정답을 확인한 뒤 닫아요.`,
 };
 function setStudyForm(prefix, st) {
   const v = normalizeStudy(st);

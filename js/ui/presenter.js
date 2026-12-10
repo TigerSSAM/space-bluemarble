@@ -1,9 +1,9 @@
 // rules.js가 돌려준 사건 목록을 차례로 연출하고, 내 차례면 고를 것을 보여 준다.
 import * as THREE from 'three';
 import { TILES, MOON_PHASES, SUN_STAGES, SUNSPOT_NOTE, ECONOMY, PLAYER_COLORS, BOARD_SIZE } from '../data/board.js';
-import { findMissionCard, findEventCard, ZODIAC, TIER_INFO } from '../data/cards.js';
+import { findMissionCard, findEventCard, ZODIAC } from '../data/cards.js';
 import {
-  whoMustAct, playerById, currentPlayer, buildCost, canExchangeZodiac, BUILDING_NAMES, tollFor, rollNeed,
+  whoMustAct, playerById, currentPlayer, buildCost, canExchangeZodiac, BUILDING_NAMES, tollFor, timedNeed, autoChoice,
 } from '../game/rules.js';
 import { sfx } from '../audio/sfx.js';
 import { anim } from '../three/anim.js';
@@ -172,6 +172,23 @@ export class Presenter {
     };
 
     switch (ev.t) {
+      case 'autoPick': {
+        const what = {
+          endTurn: '넘기기', pass: '안 사고 넘기기', buy: '사기', build: '짓기',
+          tollPay: '통행료 내기', tollQuiz: '협상 퀴즈 도전', tollZodiac: '별자리 카드 쓰기', tollPass: '통행료 면제권 쓰기',
+          jailQuiz: '탈출 퀴즈', jailPay: '복구비 내기', jailRoll: '탈출 주사위',
+          danuriBoard: ev.yes ? '다누리 탑승' : '다누리 타지 않기',
+          danuriPick: ev.tile != null && TILES[ev.tile] ? `${TILES[ev.tile].name}(으)로 이동` : '칸 고르기',
+          adjust: ev.delta > 0 ? '궤도 수정 +1' : ev.delta < 0 ? '궤도 수정 -1' : '궤도 수정 안 함',
+          missionPick: ev.slot != null ? `미션 카드 ${ev.slot + 1}번` : '미션 카드',
+          target: ev.value != null && TILES[ev.value] ? TILES[ev.value].name : ev.value && P(ev.value) ? P(ev.value).name : '무작위 대상',
+          discard: '보관 카드 버리기', useTicket: '다누리 탑승권', exchangeZodiac: '별자리 교환',
+          studyClose: '천체 설명 카드 닫기', studyTimeout: '확인 문제 시간 초과(오답)',
+        }[ev.type] || '자동 선택';
+        H.toast(`⏱ ${name(ev.pid)}: 시간이 다 돼 '${what}' (자동)`);
+        break;
+      }
+
       case 'orderStart':
         H.banner('🎲 순서 정하기<small>주사위 2개의 합이 큰 사람부터 1번이에요</small>', 1800);
         H.renderOrder(s);
@@ -297,7 +314,7 @@ export class Presenter {
         if (ev.notes && ev.notes.includes('jupiter')) small = '대적점 소용돌이: 주사위 1개';
         if (ev.dir < 0) small += (small ? ' · ' : '') + '거꾸로 이동';
         H.banner(`${txt}${small ? `<small>${small}</small>` : ''}`, 1300);
-        if (ev.auto) H.toast(`⏱ ${name(ev.pid)}: ${ECONOMY.rollSeconds}초가 지나 자동으로 굴렸어요`);
+        if (ev.auto) H.toast(`⏱ ${name(ev.pid)}: ${ECONOMY.actSeconds}초가 지나 자동으로 굴렸어요`);
         await sleep(500);
         break;
       }
@@ -377,7 +394,20 @@ export class Presenter {
         break;
 
       case 'missionPick':
-        await this.mission.choose(ev.tier);
+        await this.mission.choose(ev.slot, ev.trapSlot);
+        break;
+
+      case 'missionTrap': {
+        const c = findMissionCard(ev.key);
+        sfx.wrong();
+        H.flash('red');
+        H.toast(`⚠️ ${name(ev.pid)}: 불이익 카드 '${c ? c.name : ''}'`);
+        await this.mission.trap(ev.key);
+        break;
+      }
+
+      case 'studyNoBuy':
+        H.toast(`📖 ${name(ev.pid)}: 확인 문제를 못 맞혀 ${TILES[ev.tile].name}을(를) 살 수 없어요`);
         break;
 
       case 'quiz':
@@ -401,7 +431,7 @@ export class Presenter {
         H.flash('red');
         this.quiz.stopTimer();
         [...$('quiz-choices').children].forEach((el, k) => { el.disabled = true; if (k === ev.chosen) el.classList.add('wrong'); });
-        this.quiz.setFoot(`${name(ev.pid)} 오답${ev.chosen < 0 ? '(시간 초과)' : ''}${ev.tier === 3 ? ' · ★★★ 오답 50C를 기금에' : ''}`);
+        this.quiz.setFoot(`${name(ev.pid)} 오답${ev.chosen < 0 ? '(시간 초과)' : ''}${ev.fee ? ` · ${ev.fee}C를 기금에` : ''}`);
         await sleep(900);
         break;
 
@@ -536,7 +566,7 @@ export class Presenter {
       }
 
       case 'cardDiscard':
-        H.toast(`${name(ev.pid)}: '${findMissionCard(ev.key).name}' 카드를 버렸어요`);
+        H.toast(`${name(ev.pid)}: '${findMissionCard(ev.key).name}' 카드를 ${ev.lost ? '잃었어요' : '버렸어요'}`);
         break;
 
       case 'demolish':
@@ -800,24 +830,25 @@ export class Presenter {
 
   // ───────────────────────── 고르기 ─────────────────────────
 
-  // ── 주사위 제한 시간 ──
-  // 내 화면에 굴리기 버튼이 뜬 때부터 잰다(화면마다 연출이 끝나는 때가 달라서). 다 되면 자동으로 굴린다.
-  // 같은 기다림(key)이면 화면을 다시 그려도 이어서 잰다(순서 정하기에서 다른 사람이 굴릴 때 등)
+  // ── 결정 제한 시간(5초) ──
+  // 내 화면에 버튼이 뜬 때부터 잰다(화면마다 연출이 끝나는 때가 달라서). 다 되면 굴리기·넘기기는 그대로 하고,
+  // 고르는 것은 무작위로 고른다. 같은 기다림(key)이면 화면을 다시 그려도 이어서 잰다(순서 정하기 등)
   armRollTimer(s, mine) {
     this.stopRollTimer();
-    const rn = rollNeed(s);
-    if (!rn) return;
-    if (!this.rollClock || this.rollClock.key !== rn.key) this.rollClock = { key: rn.key, at: Date.now() };
-    const total = ECONOMY.rollSeconds * 1000;
-    const auto = rn.type === 'orderRoll'
-      ? { type: 'orderRoll', auto: true, round: s.orderRoll.round }
-      : { type: rn.type, auto: true, at: s.version };
+    const tn = timedNeed(s);
+    if (!tn) return;
+    if (!this.rollClock || this.rollClock.key !== tn.key) this.rollClock = { key: tn.key, at: Date.now() };
+    const total = tn.seconds * 1000;
     const tick = () => {
       const left = Math.max(0, this.rollClock.at + total - Date.now());
       this.hud.setRollTimer(left, total);
       if (left > 0) return;
       this.stopRollTimer();
-      if (mine) this.send(auto);
+      if (!mine) return;
+      const a = autoChoice(s, this.myId, Math.random);
+      if (!a) return;
+      const { pid, ...rest } = a;
+      this.send(rest);
     };
     this.rollTick = setInterval(tick, 200);
     tick();
@@ -855,7 +886,7 @@ export class Presenter {
     if (need.kind === 'order') {
       if (mine) {
         const round = s.orderRoll.round;
-        H.prompt(round > 1 ? '🎲 동점! 다시 굴려요' : '🎲 순서 정하기', `주사위 2개의 합이 큰 사람부터 1번이에요. ${ECONOMY.rollSeconds}초 안에 굴리지 않으면 자동으로 굴려요`, [
+        H.prompt(round > 1 ? '🎲 동점! 다시 굴려요' : '🎲 순서 정하기', `주사위 2개의 합이 큰 사람부터 1번이에요. ${ECONOMY.actSeconds}초 안에 굴리지 않으면 자동으로 굴려요`, [
           { label: '🎲 주사위 굴리기', primary: true, onClick: () => this.send({ type: 'orderRoll', round }) },
         ]);
         H.setStatus('');
@@ -871,8 +902,8 @@ export class Presenter {
       const who = pname(s, pend.actor);
       this.study.show(pend, { who, mine, key: pend.id });
       if (!mine) H.setStatus(`⏳ ${who} — 천체 설명을 읽는 중…`);
-      else if (pend.mode !== 'quiz') H.setStatus('📖 천체 설명을 읽어 보세요');
-      else H.setStatus(pend.done === 'fail' ? '📖 정답을 확인하고 닫기를 누르세요' : '📖 천체 설명을 읽고 확인 문제를 맞혀 보세요');
+      else if (pend.mode !== 'quiz') H.setStatus('📖 천체 설명을 읽어 보세요 (시간이 다 되면 자동으로 닫혀요)');
+      else H.setStatus(pend.done === 'fail' ? '📖 정답을 확인하고 닫기를 누르세요' : `📖 천체 설명을 읽고 ${ECONOMY.quizSeconds}초 안에 확인 문제를 맞혀 보세요 (시간이 지나면 오답)`);
       return;
     }
     if (this.study.open) this.study.hide();
@@ -910,7 +941,7 @@ export class Presenter {
     switch (need.kind) {
       case 'roll':
         H.setActions({ roll: true, card: ticket, zodiac });
-        H.setStatus(`🎲 내 차례! ${ECONOMY.rollSeconds}초 안에 주사위를 굴리세요`);
+        H.setStatus(`🎲 내 차례! ${ECONOMY.actSeconds}초 안에 주사위를 굴리세요`);
         break;
 
       case 'act': {
@@ -923,14 +954,14 @@ export class Presenter {
           buildLabel = `🏗️ ${BUILDING_NAMES[kind]} 짓기 (${buildCost(me.pos, next)}C)`;
         }
         H.setActions({ roll: !!t.extraRoll, build: t.canBuild && !t.built, buildLabel, end: !t.extraRoll, zodiac });
-        H.setStatus(t.extraRoll ? `🎲 주사위를 한 번 더 굴리세요 (${ECONOMY.rollSeconds}초)` : t.canBuild ? '내 땅! 건물을 지을 수 있어요. 다 했으면 넘기기' : '다 했으면 넘기기를 누르세요');
+        H.setStatus(t.extraRoll ? `🎲 주사위를 한 번 더 굴리세요 (${ECONOMY.actSeconds}초)` : t.canBuild ? `내 땅! 건물을 지을 수 있어요. ${ECONOMY.actSeconds}초 안에 안 누르면 넘어가요` : `다 했으면 넘기기 (${ECONOMY.actSeconds}초 뒤 자동으로 넘어가요)`);
         break;
       }
 
       case 'buy': {
         const t = TILES[pend.tile];
         H.setActions({ buy: true, end: true, buyLabel: `🏷️ 사기 (${t.price}C)`, endLabel: '⏭️ 안 사고 넘기기' });
-        H.setStatus(`빈 땅 '${t.name}' — 땅값 ${t.price}C. 살까요?`);
+        H.setStatus(`빈 땅 '${t.name}' — 땅값 ${t.price}C. 살까요? (${ECONOMY.actSeconds}초 안에 안 고르면 무작위)`);
         break;
       }
 
@@ -946,7 +977,7 @@ export class Presenter {
       }
 
       case 'blackHole':
-        H.prompt('🕳️ 블랙홀', `남은 ${me.bhTurns}턴 · 주사위 2개가 같은 수(더블)면 탈출해요. 탈출할 때는 한 번 더 굴리기가 없어요 · ${ECONOMY.rollSeconds}초 안에 안 굴리면 자동`, [
+        H.prompt('🕳️ 블랙홀', `남은 ${me.bhTurns}턴 · 주사위 2개가 같은 수(더블)면 탈출해요. 탈출할 때는 한 번 더 굴리기가 없어요 · ${ECONOMY.actSeconds}초 안에 안 굴리면 자동`, [
           { label: '🎲 탈출 주사위 굴리기', primary: true, onClick: () => this.send({ type: 'bhRoll', at: s.version }) },
         ]);
         break;
@@ -990,8 +1021,8 @@ export class Presenter {
 
       case 'missionPick':
         this.mission.show(true);
-        this.mission.onPick = (tier) => this.send({ type: 'missionPick', tier });
-        H.setStatus('🔒 미션 카드 1장을 고르세요 (★ 쉬움 · ★★ 보통 · ★★★ 어려움, 틀리면 -50C)');
+        this.mission.onPick = (slot) => this.send({ type: 'missionPick', slot });
+        H.setStatus(`🔒 미션 카드 3장 중 1장을 고르세요 (1장은 불이익 카드!) · ${ECONOMY.actSeconds}초 안에 안 고르면 무작위`);
         break;
 
       case 'target':

@@ -118,15 +118,8 @@ export function decideAI(s, pid, rnd) {
       return { type: 'danuriBoard', pid, yes: p.cash - ECONOMY.danuriFee > AI_RULES.buyKeepCash && rnd() < 0.7 };
     case 'danuriPick':
       return { type: 'danuriPick', pid, tile: bestTile(s, p).tile };
-    case 'missionPick': {
-      const base = (AI_LEVELS[p.aiLevel] || AI_LEVELS.normal).tier;
-      let tier = base;
-      if (rnd() < AI_RULES.otherTierChance) {
-        const others = [1, 2, 3].filter((x) => x !== base);
-        tier = others[Math.floor(rnd() * others.length)];
-      }
-      return { type: 'missionPick', pid, tier };
-    }
+    case 'missionPick':
+      return { type: 'missionPick', pid, slot: Math.min(2, Math.floor(rnd() * 3)) };
     case 'target':
       return { type: 'target', pid, value: chooseTarget(s, p, pend) };
     case 'study': {

@@ -261,14 +261,17 @@ export class Hud {
   }
 
   // 주사위 제한 시간 동그라미. left: 남은 ms(null이면 숨김)
+  // 행동 버튼 옆과 미션 카드·천체 설명 카드 화면(화면을 덮으므로)에 함께 보여 준다
   setRollTimer(left, total) {
-    const el = $('roll-timer');
-    if (left == null) { el.hidden = true; el.classList.remove('hurry'); return; }
-    const sec = Math.ceil(left / 1000);
-    el.hidden = false;
-    el.querySelector('span').textContent = String(sec);
-    el.style.setProperty('--p', String(Math.max(0, Math.min(1, left / total))));
-    el.classList.toggle('hurry', sec <= 2);
+    for (const el of [$('roll-timer'), $('mission-timer'), $('study-timer')]) {
+      if (!el) continue;
+      if (left == null) { el.hidden = true; el.classList.remove('hurry'); continue; }
+      const sec = Math.ceil(left / 1000);
+      el.hidden = false;
+      el.querySelector('span').textContent = String(sec);
+      el.style.setProperty('--p', String(Math.max(0, Math.min(1, left / total))));
+      el.classList.toggle('hurry', sec <= 2);
+    }
   }
 
   // 순서 정하기 판. s.orderRoll이 없거나 숨길 때는 null
@@ -300,7 +303,7 @@ export class Hud {
       return `<div class="${cls}"><span class="ob-rank">${rank[p.id] ? `${rank[p.id]}번` : ''}</span>${chip(p.seat)}<span class="ob-name">${esc(p.name)}${p.isAI ? ' <small class="muted">컴퓨터</small>' : ''}</span><span class="ob-dice">${dice}${note}</span></div>`;
     }).join('');
     const title = o.done ? '🎲 순서가 정해졌어요!' : o.round > 1 ? `🎲 동점! 다시 굴리기 (${o.round}번째)` : '🎲 순서 정하기';
-    const sub = o.done ? '1번부터 차례대로 시작해요. 말 색과 번호도 순서대로 바뀌었어요.' : `주사위 2개의 합이 큰 사람부터 1번 · ${ECONOMY.rollSeconds}초 안에 안 굴리면 자동으로 굴려요`;
+    const sub = o.done ? '1번부터 차례대로 시작해요. 말 색과 번호도 순서대로 바뀌었어요.' : `주사위 2개의 합이 큰 사람부터 1번 · ${ECONOMY.actSeconds}초 안에 안 굴리면 자동으로 굴려요`;
     box.innerHTML = `<h4>${title}</h4><p class="ob-sub">${sub}</p>${rows}`;
     box.hidden = false;
   }

@@ -10,6 +10,7 @@
 
 import { firebaseConfig } from '../firebase-config.js';
 import { getFirebase } from './room.js';
+import { ECONOMY } from '../data/board.js';
 import { normalizeStudy, describeStudy } from '../data/study.js';
 
 export const LINK_PARAM = 'c';
@@ -36,7 +37,7 @@ export function normalizeLinkSettings(s) {
     sheetGid: csvUrl && /^\d{1,12}$/.test(String(s.sheetGid || '')) ? String(s.sheetGid) : '',
     sheetName: csvUrl && typeof s.sheetName === 'string' ? s.sheetName.slice(0, 100) : '',
     study: normalizeStudy(s.study),
-    rounds: [8, 12, 16].includes(s.rounds) ? s.rounds : 12,
+    rounds: ECONOMY.roundOptions.includes(s.rounds) ? s.rounds : ECONOMY.defaultRounds,
     negotiation: s.negotiation !== false,
     light: !!s.light,
     solo: s.solo !== false,

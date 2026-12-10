@@ -56,7 +56,7 @@
       </div>
       <div class="field" id="solo-rounds-field">라운드 수
         <div class="seg" id="solo-rounds">
-          <button data-v="8">8</button><button data-v="12" class="on">12</button><button data-v="16">16</button>
+          <button data-v="8">8</button><button data-v="12" class="on">12</button><button data-v="16">16</button><button data-v="20">20</button>
         </div>
       </div>
       <p class="hint lock-note" id="solo-fixed" hidden></p>
@@ -109,7 +109,7 @@
         <p class="hint lock-note" id="lobby-lock" hidden>🔒 라운드 수와 통행료 협상 퀴즈는 선생님이 정했어요.</p>
         <p class="hint" id="lobby-study"></p>
         <div class="field">라운드 수
-          <div class="seg" id="lobby-rounds"><button data-v="8">8</button><button data-v="12" class="on">12</button><button data-v="16">16</button></div>
+          <div class="seg" id="lobby-rounds"><button data-v="8">8</button><button data-v="12" class="on">12</button><button data-v="16">16</button><button data-v="20">20</button></div>
         </div>
         <label class="field check"><input type="checkbox" id="lobby-negotiation" checked> 통행료 협상 퀴즈 켜기</label>
         <label class="field check"><input type="checkbox" id="lobby-fill-ai"> 빈자리를 컴퓨터로 채우기</label>
@@ -157,7 +157,7 @@
       <div class="row"><button class="btn small" id="set-csv-test">불러오기</button><span id="set-csv-status" class="hint"></span></div>
       <label class="field" id="set-sheet-field" hidden>쓸 시트 고르기 <select id="set-sheet"></select></label>
       <div class="field">기본 라운드 수
-        <div class="seg" id="set-rounds"><button data-v="8">8</button><button data-v="12" class="on">12</button><button data-v="16">16</button></div>
+        <div class="seg" id="set-rounds"><button data-v="8">8</button><button data-v="12" class="on">12</button><button data-v="16">16</button><button data-v="20">20</button></div>
       </div>
       <label class="field check"><input type="checkbox" id="set-negotiation" checked> 통행료 협상 퀴즈 켜기</label>
       <div class="field study-field">📖 천체 설명 카드 <span class="sub">— 말이 천체 칸에 멈추면 그 천체의 설명이 자동으로 떠요</span>
@@ -219,7 +219,7 @@
     <div id="prompt" hidden></div>
     <div id="order-board" hidden></div>
     <nav id="actionbar">
-      <div id="roll-timer" hidden title="주사위 제한 시간: 지나면 자동으로 굴려요"><span>5</span></div>
+      <div id="roll-timer" class="decide-ring" hidden title="제한 시간: 지나면 자동으로 굴리거나 넘기고, 고르는 것은 무작위로 골라요"><span>5</span></div>
       <button class="act" id="act-roll" disabled>🎲 주사위 굴리기</button>
       <button class="act" id="act-buy" disabled>🏷️ 사기</button>
       <button class="act" id="act-build" disabled>🏗️ 짓기</button>
@@ -238,6 +238,7 @@
   <!-- 미션 카드 -->
   <div id="mission" class="overlay" hidden>
     <p class="mission-title">미션 카드 — 카드를 골라 퀴즈를 맞히면 열려요</p>
+    <div id="mission-timer" class="decide-ring" hidden title="제한 시간: 지나면 무작위로 골라요"><span>5</span></div>
     <div id="mission-cards"></div>
   </div>
 
@@ -278,7 +279,7 @@
         <div id="study-choices" class="quiz-choices"></div>
       </div>
       <p id="study-msg" class="study-msg"></p>
-      <div class="row-end"><button class="btn primary" id="study-close">닫기</button></div>
+      <div class="row-end"><div id="study-timer" class="decide-ring" hidden title="제한 시간: 지나면 자동으로 닫히고, 확인 문제는 무작위로 골라요"><span>5</span></div><button class="btn primary" id="study-close">닫기</button></div>
     </div>
   </div>
 
@@ -328,7 +329,7 @@
       <div class="row"><button class="btn small" id="le-csv-test">불러오기</button><span id="le-csv-status" class="hint"></span></div>
       <label class="field" id="le-sheet-field" hidden>쓸 시트 고르기 <select id="le-sheet"></select></label>
       <div class="field">라운드 수
-        <div class="seg" id="le-rounds"><button data-v="8">8</button><button data-v="12" class="on">12</button><button data-v="16">16</button></div>
+        <div class="seg" id="le-rounds"><button data-v="8">8</button><button data-v="12" class="on">12</button><button data-v="16">16</button><button data-v="20">20</button></div>
       </div>
       <label class="field check"><input type="checkbox" id="le-negotiation" checked> 통행료 협상 퀴즈 켜기</label>
       <div class="field study-field">📖 천체 설명 카드 <span class="sub">— 말이 천체 칸에 멈추면 그 천체의 설명이 자동으로 떠요</span>

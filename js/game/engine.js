@@ -2,7 +2,7 @@
 // 행동에 무작위 값을 붙여 rules.js에 넘기고, 결과(사건 목록 + 공개 상태)를 내보낸다.
 // 퀴즈 시간 제한, 가로채기 대기, 컴퓨터 차례를 여기서 처리한다.
 
-import { applyAction, whoMustAct, playerById, rollNeed, SYSTEM_ACTIONS } from './rules.js';
+import { applyAction, whoMustAct, playerById, timedNeed, autoChoice, SYSTEM_ACTIONS } from './rules.js';
 import { publicState } from './state.js';
 import { decideAI, aiWantsBuzz } from './ai.js';
 import { ECONOMY } from '../data/board.js';
@@ -150,12 +150,20 @@ export class Engine {
     });
   }
 
-  // 주사위 제한 시간: 그 사람 화면이 5초 뒤 스스로 굴린다(화면마다 연출이 끝나는 때가 달라서).
-  // 화면이 멈췄거나(탭을 가림) 연결이 끊긴 경우를 대비해 방장이 조금 더 기다렸다가 대신 굴린다
-  rollDeadline(key) {
+  // 결정 제한 시간: 그 사람 화면이 5초 뒤 스스로 고른다(화면마다 연출이 끝나는 때가 달라서).
+  // 화면이 멈췄거나(탭을 가림) 연결이 끊긴 경우를 대비해 방장이 조금 더 기다렸다가 대신 고른다
+  actDeadline({ key, seconds }) {
     if (!this.rollClock || this.rollClock.key !== key) this.rollClock = { key, at: Date.now() };
-    const extra = this.online ? ECONOMY.rollGraceOnline : this.grace;
-    return Math.max(0, this.rollClock.at + (ECONOMY.rollSeconds + extra) * 1000 - Date.now());
+    const extra = this.online ? ECONOMY.actGraceOnline : this.grace;
+    return Math.max(0, this.rollClock.at + (seconds + extra) * 1000 - Date.now());
+  }
+
+  // 대신 고르기. 무작위로 고른 것이 안 되면 컴퓨터 방식으로 고른다
+  autoAct(pid) {
+    const a = autoChoice(this.state, pid, Math.random);
+    if (a && this.dispatch(a)) return;
+    const b = decideAI(this.state, pid, Math.random);
+    if (b) this.dispatch({ ...b, auto: true, at: this.state.version });
   }
 
   schedule() {
@@ -164,7 +172,7 @@ export class Engine {
     const need = whoMustAct(s);
     const v = s.version;
     const q = s.quiz;
-    const roll = rollNeed(s);
+    const timed = timedNeed(s);
 
     if (need.kind === 'order') {
       // 컴퓨터는 조금씩 뒤에, 사람은 제한 시간이 지나면 한꺼번에 대신 굴린다
@@ -177,9 +185,9 @@ export class Engine {
           });
         }
       }
-      this.later(this.rollDeadline(roll.key), () => {
+      this.later(this.actDeadline(timed), () => {
         const st = this.state;
-        if (st.phase !== 'order' || !st.orderRoll || `order:${st.orderRoll.round}` !== roll.key) return;
+        if (st.phase !== 'order' || !st.orderRoll || `order:${st.orderRoll.round}` !== timed.key) return;
         for (const pid of whoMustAct(this.state).actors) {
           if (this.state.phase !== 'order') break;
           this.dispatch({ type: 'orderRoll', pid, auto: true, at: this.state.version });
@@ -228,9 +236,9 @@ export class Engine {
     if (!pid) return;
     if (this.isAI(pid)) { this.aiAct(pid, 650); return; }
     if (this.needsProxy(pid)) this.aiAct(pid, this.proxyDelay(pid));
-    if (roll) {
-      this.later(this.rollDeadline(roll.key), () => {
-        if (this.state.version === v) this.dispatch({ type: roll.type, pid, auto: true, at: v });
+    if (timed) {
+      this.later(this.actDeadline(timed), () => {
+        if (this.state.version === v) this.autoAct(pid);
       });
     }
   }
