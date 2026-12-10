@@ -61,6 +61,7 @@ export function decideAI(s, pid, rnd) {
     return { type: 'answer', pid, choice, quizId: q.id };
   }
   if (need.kind === 'intercept') return null; // 엔진이 따로 처리
+  if (need.kind === 'order') return need.actors.includes(pid) ? { type: 'orderRoll', pid } : null;
 
   const pend = s.pending;
   if (!pend || pend.actor !== pid) return null;

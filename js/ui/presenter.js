@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { TILES, MOON_PHASES, SUN_STAGES, SUNSPOT_NOTE, ECONOMY, PLAYER_COLORS, BOARD_SIZE } from '../data/board.js';
 import { findMissionCard, findEventCard, ZODIAC, TIER_INFO } from '../data/cards.js';
 import {
-  whoMustAct, playerById, currentPlayer, buildCost, canExchangeZodiac, BUILDING_NAMES, tollFor,
+  whoMustAct, playerById, currentPlayer, buildCost, canExchangeZodiac, BUILDING_NAMES, tollFor, rollNeed,
 } from '../game/rules.js';
 import { sfx } from '../audio/sfx.js';
 import { anim } from '../three/anim.js';
@@ -14,7 +14,8 @@ import {
 } from './overlays.js';
 
 const $ = (id) => document.getElementById(id);
-const sleep = (ms) => new Promise((r) => setTimeout(r, anim.skipping ? 0 : ms / anim.speed));
+// 건너뛰는 중(탭이 가려졌을 때 포함)에는 바로 끝낸다(가려진 탭은 setTimeout(0)도 1초씩 늦어진다)
+const sleep = (ms) => (anim.skipping ? Promise.resolve() : new Promise((r) => setTimeout(r, ms / anim.speed)));
 
 export class Presenter {
   constructor({ board, hud }) {
@@ -49,7 +50,7 @@ export class Presenter {
     });
     board.onTileClick = (id) => this.tileClicked(id);
 
-    $('act-roll').onclick = () => this.send({ type: 'roll' });
+    $('act-roll').onclick = () => this.send({ type: 'roll', at: this.state ? this.state.version : undefined });
     $('act-buy').onclick = () => this.send({ type: 'buy' });
     $('act-build').onclick = () => this.send({ type: 'build' });
     $('act-end').onclick = () => {
@@ -171,6 +172,51 @@ export class Presenter {
     };
 
     switch (ev.t) {
+      case 'orderStart':
+        H.banner('🎲 순서 정하기<small>주사위 2개의 합이 큰 사람부터 1번이에요</small>', 1800);
+        H.renderOrder(s);
+        await sleep(900);
+        break;
+
+      case 'orderDice': {
+        sfx.dice(0.5);
+        H.renderOrder(s, ev.pid);
+        // 주사위 눈이 잠깐 굴러가다 멈추는 모습
+        const el = document.querySelector(`#order-board [data-die="${ev.pid}"]`);
+        if (el && !anim.skipping) {
+          const F = ['⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
+          const fin = el.textContent;
+          for (let i = 0; i < 7 && !anim.skipping; i++) {
+            el.textContent = F[Math.floor(Math.random() * 6)] + F[Math.floor(Math.random() * 6)];
+            await sleep(55);
+          }
+          el.textContent = fin;
+        }
+        if (ev.auto) H.toast(`⏱ ${name(ev.pid)}: 시간이 다 돼 자동으로 굴렸어요`);
+        await sleep(250);
+        break;
+      }
+
+      case 'orderTie': {
+        const txt = ev.tie.map((g) => `${g.ids.map((id) => name(id)).join(', ')} (합 ${g.sum})`).join(' / ');
+        H.banner(`🎲 동점!<small>${esc(txt)} 다시 굴려요</small>`, 1800);
+        H.renderOrder(s);
+        await sleep(1000);
+        break;
+      }
+
+      case 'turnOrder': {
+        // 순서대로 자리 번호(1P, 2P…)와 색을 다시 매겼으므로 말을 새로 놓는다
+        b.setPlayers(s.players.map((p) => ({ ...p, pos: 0, bankrupt: false })));
+        H.render(this.stateAt(s));
+        H.renderOrder(s);
+        sfx.correct();
+        H.banner(`🎲 순서 결정!<small>${ev.order.map((id, i) => `${i + 1}번 ${esc(name(id))}`).join(' → ')}</small>`, 2400);
+        await sleep(2600);
+        H.renderOrder(null);
+        break;
+      }
+
       case 'gameStart':
         b.resetBoard();
         b.setPlayers(s.players.map((p) => ({ ...p, pos: 0, bankrupt: false })));
@@ -251,6 +297,7 @@ export class Presenter {
         if (ev.notes && ev.notes.includes('jupiter')) small = '대적점 소용돌이: 주사위 1개';
         if (ev.dir < 0) small += (small ? ' · ' : '') + '거꾸로 이동';
         H.banner(`${txt}${small ? `<small>${small}</small>` : ''}`, 1300);
+        if (ev.auto) H.toast(`⏱ ${name(ev.pid)}: ${ECONOMY.rollSeconds}초가 지나 자동으로 굴렸어요`);
         await sleep(500);
         break;
       }
@@ -753,7 +800,36 @@ export class Presenter {
 
   // ───────────────────────── 고르기 ─────────────────────────
 
+  // ── 주사위 제한 시간 ──
+  // 내 화면에 굴리기 버튼이 뜬 때부터 잰다(화면마다 연출이 끝나는 때가 달라서). 다 되면 자동으로 굴린다.
+  // 같은 기다림(key)이면 화면을 다시 그려도 이어서 잰다(순서 정하기에서 다른 사람이 굴릴 때 등)
+  armRollTimer(s, mine) {
+    this.stopRollTimer();
+    const rn = rollNeed(s);
+    if (!rn) return;
+    if (!this.rollClock || this.rollClock.key !== rn.key) this.rollClock = { key: rn.key, at: Date.now() };
+    const total = ECONOMY.rollSeconds * 1000;
+    const auto = rn.type === 'orderRoll'
+      ? { type: 'orderRoll', auto: true, round: s.orderRoll.round }
+      : { type: rn.type, auto: true, at: s.version };
+    const tick = () => {
+      const left = Math.max(0, this.rollClock.at + total - Date.now());
+      this.hud.setRollTimer(left, total);
+      if (left > 0) return;
+      this.stopRollTimer();
+      if (mine) this.send(auto);
+    };
+    this.rollTick = setInterval(tick, 200);
+    tick();
+  }
+
+  stopRollTimer() {
+    if (this.rollTick) { clearInterval(this.rollTick); this.rollTick = null; }
+    this.hud.setRollTimer(null);
+  }
+
   clearPrompt() {
+    this.stopRollTimer();
     this.hud.prompt(null);
     this.hud.setActions({});
     this.hud.setStatus('');
@@ -773,6 +849,22 @@ export class Presenter {
     const cur = currentPlayer(s);
     const curName = pname(s, cur.id);
     H.setStatus('');
+    H.renderOrder(s.phase === 'order' ? s : null);
+    this.armRollTimer(s, mine);
+
+    if (need.kind === 'order') {
+      if (mine) {
+        const round = s.orderRoll.round;
+        H.prompt(round > 1 ? '🎲 동점! 다시 굴려요' : '🎲 순서 정하기', `주사위 2개의 합이 큰 사람부터 1번이에요. ${ECONOMY.rollSeconds}초 안에 굴리지 않으면 자동으로 굴려요`, [
+          { label: '🎲 주사위 굴리기', primary: true, onClick: () => this.send({ type: 'orderRoll', round }) },
+        ]);
+        H.setStatus('');
+      } else {
+        const names = need.actors.map((id) => pname(s, id)).join(', ');
+        H.setStatus(`⏳ ${names} — 순서 주사위를 굴리는 중…`);
+      }
+      return;
+    }
 
     if (need.kind === 'study') {
       const pend = s.pending;
@@ -818,7 +910,7 @@ export class Presenter {
     switch (need.kind) {
       case 'roll':
         H.setActions({ roll: true, card: ticket, zodiac });
-        H.setStatus('🎲 내 차례! 주사위를 굴리세요');
+        H.setStatus(`🎲 내 차례! ${ECONOMY.rollSeconds}초 안에 주사위를 굴리세요`);
         break;
 
       case 'act': {
@@ -831,7 +923,7 @@ export class Presenter {
           buildLabel = `🏗️ ${BUILDING_NAMES[kind]} 짓기 (${buildCost(me.pos, next)}C)`;
         }
         H.setActions({ roll: !!t.extraRoll, build: t.canBuild && !t.built, buildLabel, end: !t.extraRoll, zodiac });
-        H.setStatus(t.extraRoll ? '🎲 주사위를 한 번 더 굴리세요' : t.canBuild ? '내 땅! 건물을 지을 수 있어요. 다 했으면 넘기기' : '다 했으면 넘기기를 누르세요');
+        H.setStatus(t.extraRoll ? `🎲 주사위를 한 번 더 굴리세요 (${ECONOMY.rollSeconds}초)` : t.canBuild ? '내 땅! 건물을 지을 수 있어요. 다 했으면 넘기기' : '다 했으면 넘기기를 누르세요');
         break;
       }
 
@@ -854,8 +946,8 @@ export class Presenter {
       }
 
       case 'blackHole':
-        H.prompt('🕳️ 블랙홀', `남은 ${me.bhTurns}턴 · 주사위 2개가 같은 수(더블)면 탈출해요. 탈출할 때는 한 번 더 굴리기가 없어요`, [
-          { label: '🎲 탈출 주사위 굴리기', primary: true, onClick: () => this.send({ type: 'bhRoll' }) },
+        H.prompt('🕳️ 블랙홀', `남은 ${me.bhTurns}턴 · 주사위 2개가 같은 수(더블)면 탈출해요. 탈출할 때는 한 번 더 굴리기가 없어요 · ${ECONOMY.rollSeconds}초 안에 안 굴리면 자동`, [
+          { label: '🎲 탈출 주사위 굴리기', primary: true, onClick: () => this.send({ type: 'bhRoll', at: s.version }) },
         ]);
         break;
 

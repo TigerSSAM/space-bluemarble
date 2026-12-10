@@ -2,10 +2,42 @@
 // 행동에 무작위 값을 붙여 rules.js에 넘기고, 결과(사건 목록 + 공개 상태)를 내보낸다.
 // 퀴즈 시간 제한, 가로채기 대기, 컴퓨터 차례를 여기서 처리한다.
 
-import { applyAction, whoMustAct, playerById, SYSTEM_ACTIONS } from './rules.js';
+import { applyAction, whoMustAct, playerById, rollNeed, SYSTEM_ACTIONS } from './rules.js';
 import { publicState } from './state.js';
 import { decideAI, aiWantsBuzz } from './ai.js';
 import { ECONOMY } from '../data/board.js';
+
+// 가려진 탭에서도 늦지 않는 타이머.
+// 브라우저는 가려진 탭의 setTimeout을 1초, 오래 가려 두면 1분에 한 번까지 늦춘다.
+// 방장 탭이 가려지면 컴퓨터 차례·자동 굴리기·퀴즈 시간이 모두 늦어지므로, 늦춰지지 않는 워커 안에서 시간을 잰다.
+// 워커를 못 쓰는 곳에서는 setTimeout을 쓴다.
+let clock = null;
+function getClock() {
+  if (clock) return clock;
+  try {
+    if (typeof Worker === 'undefined' || typeof Blob === 'undefined') throw new Error('no worker');
+    const src = 'const t={};onmessage=(e)=>{const d=e.data;if(d.ms==null){clearTimeout(t[d.id]);delete t[d.id];return;}'
+      + 't[d.id]=setTimeout(()=>{delete t[d.id];postMessage(d.id);},d.ms);};';
+    const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+    const w = new Worker(url);
+    const cbs = new Map();
+    let seq = 0;
+    w.onmessage = (e) => {
+      const fn = cbs.get(e.data);
+      cbs.delete(e.data);
+      if (fn) fn();
+    };
+    w.onerror = () => { clock = fallbackClock; };
+    clock = {
+      set(fn, ms) { const id = ++seq; cbs.set(id, fn); w.postMessage({ id, ms }); return id; },
+      clear(id) { if (cbs.delete(id)) w.postMessage({ id }); },
+    };
+  } catch (e) {
+    clock = fallbackClock;
+  }
+  return clock;
+}
+const fallbackClock = { set: (fn, ms) => setTimeout(fn, ms), clear: (id) => clearTimeout(id) };
 
 export class Engine {
   // emit(batch): batch = { events, state(공개용), version }
@@ -17,6 +49,8 @@ export class Engine {
     this.timers = [];
     this.scheduledVersion = -1;
     this.disconnected = new Set();
+    this.offSince = new Map();   // pid → 연결이 끊긴 때
+    this.rollClock = null;       // 자동 굴리기 시간을 재기 시작한 때 { key, at }
     this.destroyed = false;
     this.grace = online ? 1.5 : 0.4;
   }
@@ -27,15 +61,17 @@ export class Engine {
   }
 
   clearTimers() {
-    for (const t of this.timers) clearTimeout(t);
+    const c = getClock();
+    for (const t of this.timers) c.clear(t);
     this.timers = [];
   }
 
   later(ms, fn) {
-    const id = setTimeout(() => {
+    const c = getClock();
+    const id = c.set(() => {
       this.timers = this.timers.filter((x) => x !== id);
       if (!this.destroyed) fn();
-    }, ms);
+    }, Math.max(0, ms));
     this.timers.push(id);
   }
 
@@ -83,18 +119,21 @@ export class Engine {
     return this.disconnected.has(pid);
   }
 
-  // 끊긴 사람 대신 둘 때의 기다림: 그 사람 차례가 오면 한 번만 30초 기다리고,
-  // 같은 턴의 다음 결정(사기, 넘기기 등)은 1초 뒤 바로 한다
+  // 끊긴 사람 대신 둘 때의 기다림: 끊긴 뒤 30초까지는 돌아오기를 기다리고,
+  // 그 뒤로는(다음 차례들도) 1초 뒤 바로 대신 둔다. 다시 들어왔다 또 끊기면 다시 30초
   proxyDelay(pid) {
-    const s = this.state;
-    const key = `${s.round}:${s.turnIndex}:${pid}`;
-    if (!this.proxyClock || this.proxyClock.key !== key) this.proxyClock = { key, at: Date.now() };
-    return Math.max(1000, this.proxyClock.at + ECONOMY.disconnectWaitSeconds * 1000 - Date.now());
+    if (!this.offSince.has(pid)) this.offSince.set(pid, Date.now());
+    return Math.max(1000, this.offSince.get(pid) + ECONOMY.disconnectWaitSeconds * 1000 - Date.now());
   }
 
   setDisconnected(pid, off) {
-    if (off) this.disconnected.add(pid);
-    else this.disconnected.delete(pid);
+    if (off) {
+      this.disconnected.add(pid);
+      if (!this.offSince.has(pid)) this.offSince.set(pid, Date.now());
+    } else {
+      this.disconnected.delete(pid);
+      this.offSince.delete(pid);
+    }
     // 상황이 바뀌었으니 다시 계획
     if (this.scheduledVersion === this.state.version) {
       this.clearTimers();
@@ -111,12 +150,43 @@ export class Engine {
     });
   }
 
+  // 주사위 제한 시간: 그 사람 화면이 5초 뒤 스스로 굴린다(화면마다 연출이 끝나는 때가 달라서).
+  // 화면이 멈췄거나(탭을 가림) 연결이 끊긴 경우를 대비해 방장이 조금 더 기다렸다가 대신 굴린다
+  rollDeadline(key) {
+    if (!this.rollClock || this.rollClock.key !== key) this.rollClock = { key, at: Date.now() };
+    const extra = this.online ? ECONOMY.rollGraceOnline : this.grace;
+    return Math.max(0, this.rollClock.at + (ECONOMY.rollSeconds + extra) * 1000 - Date.now());
+  }
+
   schedule() {
     const s = this.state;
     if (s.phase === 'gameover' || s.phase === 'setup') return;
     const need = whoMustAct(s);
     const v = s.version;
     const q = s.quiz;
+    const roll = rollNeed(s);
+
+    if (need.kind === 'order') {
+      // 컴퓨터는 조금씩 뒤에, 사람은 제한 시간이 지나면 한꺼번에 대신 굴린다
+      for (const pid of need.actors) {
+        if (this.isAI(pid)) {
+          this.later(500 + Math.random() * 1500, () => {
+            if (this.state.phase === 'order' && whoMustAct(this.state).actors.includes(pid)) {
+              this.dispatch({ type: 'orderRoll', pid, at: this.state.version });
+            }
+          });
+        }
+      }
+      this.later(this.rollDeadline(roll.key), () => {
+        const st = this.state;
+        if (st.phase !== 'order' || !st.orderRoll || `order:${st.orderRoll.round}` !== roll.key) return;
+        for (const pid of whoMustAct(this.state).actors) {
+          if (this.state.phase !== 'order') break;
+          this.dispatch({ type: 'orderRoll', pid, auto: true, at: this.state.version });
+        }
+      });
+      return;
+    }
 
     if (need.kind === 'quizAnswer') {
       const stage = q.stage;
@@ -156,8 +226,13 @@ export class Engine {
 
     const pid = need.actors[0];
     if (!pid) return;
-    if (this.isAI(pid)) this.aiAct(pid, 650);
-    else if (this.needsProxy(pid)) this.aiAct(pid, this.proxyDelay(pid));
+    if (this.isAI(pid)) { this.aiAct(pid, 650); return; }
+    if (this.needsProxy(pid)) this.aiAct(pid, this.proxyDelay(pid));
+    if (roll) {
+      this.later(this.rollDeadline(roll.key), () => {
+        if (this.state.version === v) this.dispatch({ type: roll.type, pid, auto: true, at: v });
+      });
+    }
   }
 
   // 가로채기(혼자 모드 또는 방장이 트랜잭션 결과로 부름)

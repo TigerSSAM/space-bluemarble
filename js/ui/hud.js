@@ -9,6 +9,8 @@ export function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+const DIE_FACES = ['', '⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
+
 export function chip(seat) {
   const c = PLAYER_COLORS[seat];
   return `<span class="chip s${seat}" style="background:${c.hex}">${seat + 1}P</span>`;
@@ -256,6 +258,51 @@ export class Hud {
     box.innerHTML = html;
     box.hidden = false;
     box.querySelector('.close').onclick = () => { box.hidden = true; };
+  }
+
+  // 주사위 제한 시간 동그라미. left: 남은 ms(null이면 숨김)
+  setRollTimer(left, total) {
+    const el = $('roll-timer');
+    if (left == null) { el.hidden = true; el.classList.remove('hurry'); return; }
+    const sec = Math.ceil(left / 1000);
+    el.hidden = false;
+    el.querySelector('span').textContent = String(sec);
+    el.style.setProperty('--p', String(Math.max(0, Math.min(1, left / total))));
+    el.classList.toggle('hurry', sec <= 2);
+  }
+
+  // 순서 정하기 판. s.orderRoll이 없거나 숨길 때는 null
+  renderOrder(s, flash = null) {
+    const box = $('order-board');
+    const o = s && s.orderRoll;
+    if (!o) { box.hidden = true; box.innerHTML = ''; return; }
+    const rank = {};
+    if (o.done) o.order.forEach((id, i) => { rank[id] = i + 1; });
+    else {
+      let n = 0;
+      for (const g of o.groups) {
+        if (g.length === 1) rank[g[0]] = n + 1;
+        n += g.length;
+      }
+    }
+    const tiedIds = new Set(o.done ? [] : o.waiting.filter(() => o.round > 1));
+    const list = o.done ? o.order.map((id) => s.players.find((p) => p.id === id)) : s.players;
+    const rows = list.filter(Boolean).map((p) => {
+      const roll = o.rolls[p.id];
+      const waiting = o.waiting.includes(p.id);
+      const sums = o.sums && o.sums[p.id] ? o.sums[p.id] : [];
+      let dice;
+      if (waiting) dice = tiedIds.has(p.id) ? `동점 ${sums[sums.length - 1]} · 다시 굴리는 중…` : '🎲 굴리는 중…';
+      else if (roll) dice = `<b data-die="${p.id}">${DIE_FACES[roll[0]]}${DIE_FACES[roll[1]]}</b> ${roll[0]} + ${roll[1]} = <strong>${roll[0] + roll[1]}</strong>`;
+      else dice = '';
+      const note = sums.length > 1 ? `<span class="ob-note">처음 ${sums.slice(0, -1).join(' → ')} 동점이라 다시 굴림</span>` : '';
+      const cls = ['ob-row', waiting ? 'wait' : '', waiting && tiedIds.has(p.id) ? 'tie' : '', p.id === this.myId ? 'me' : '', flash === p.id ? 'flash' : ''].join(' ');
+      return `<div class="${cls}"><span class="ob-rank">${rank[p.id] ? `${rank[p.id]}번` : ''}</span>${chip(p.seat)}<span class="ob-name">${esc(p.name)}${p.isAI ? ' <small class="muted">컴퓨터</small>' : ''}</span><span class="ob-dice">${dice}${note}</span></div>`;
+    }).join('');
+    const title = o.done ? '🎲 순서가 정해졌어요!' : o.round > 1 ? `🎲 동점! 다시 굴리기 (${o.round}번째)` : '🎲 순서 정하기';
+    const sub = o.done ? '1번부터 차례대로 시작해요. 말 색과 번호도 순서대로 바뀌었어요.' : `주사위 2개의 합이 큰 사람부터 1번 · ${ECONOMY.rollSeconds}초 안에 안 굴리면 자동으로 굴려요`;
+    box.innerHTML = `<h4>${title}</h4><p class="ob-sub">${sub}</p>${rows}`;
+    box.hidden = false;
   }
 
   // 행동 버튼 켜고 끄기

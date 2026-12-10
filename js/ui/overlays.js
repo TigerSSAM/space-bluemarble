@@ -8,15 +8,18 @@ import { planetTexture } from '../three/textures.js';
 import { STUDY } from '../data/study.js';
 
 const $ = (id) => document.getElementById(id);
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// 연출을 건너뛰는 중(탭이 가려졌을 때 포함)에는 바로 끝낸다.
+// 가려진 탭에서는 setTimeout(0)도 1초씩 늦어져, 방장 탭이 가려지면 게임 전체가 늦어지기 때문
+const sleep = (ms) => (anim.skipping ? Promise.resolve() : new Promise((r) => setTimeout(r, ms)));
 
 // 건너뛸 수 있는 기다림(클릭하면 끝)
 function skippableWait(ms, el) {
   return new Promise((resolve) => {
     let done = false;
     const end = () => { if (done) return; done = true; el && el.removeEventListener('click', end); resolve(); };
+    if (anim.skipping) { end(); return; }
     if (el) el.addEventListener('click', end);
-    setTimeout(end, anim.skipping ? 0 : ms / anim.speed);
+    setTimeout(end, ms / anim.speed);
   });
 }
 

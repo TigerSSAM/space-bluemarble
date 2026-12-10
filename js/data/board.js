@@ -37,7 +37,9 @@ export const ECONOMY = {
   quizWarnSeconds: 5,      // 마지막 n초 째깍 + 붉은 테두리
   interceptSeconds: 5,     // 가로채기 대기 시간
   revealSeconds: 4,        // 정답·해설 자동 넘김
-  disconnectWaitSeconds: 30, // 연결이 끊긴 사람 차례에서 컴퓨터가 대신하기까지
+  disconnectWaitSeconds: 30, // 연결이 끊긴 뒤 컴퓨터가 대신 두기까지(끊긴 뒤 한 번만 기다림)
+  rollSeconds: 5,          // 주사위 굴리기 제한 시간. 지나면 자동으로 굴림
+  rollGraceOnline: 3,      // 온라인 방: 그 사람 화면이 멈췄을 때 방장이 대신 굴리기까지 더 기다리는 시간
 };
 
 export const MOON_PHASES = [

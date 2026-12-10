@@ -141,8 +141,21 @@ export function whoMustAct(s) {
     if (q.stage === 'interceptAnswer') return { kind: 'quizAnswer', actors: [q.interceptor] };
     if (q.stage === 'reveal') return { kind: 'reveal', actors: [] };
   }
+  if (s.phase === 'order' && s.orderRoll) return { kind: 'order', actors: s.orderRoll.waiting.slice() };
   if (s.pending) return { kind: s.pending.kind, actors: [s.pending.actor] };
   return { kind: 'none', actors: [] };
+}
+
+// 주사위를 굴려야 하는 순간(제한 시간이 있는 굴림): 보통 굴림, 더블 뒤 한 번 더, 블랙홀 탈출, 순서 정하기.
+// key가 같으면 같은 기다림이다(순서 정하기는 다른 사람이 굴려도 시간이 다시 시작되지 않는다)
+export function rollNeed(s) {
+  if (!s || s.phase === 'gameover') return null;
+  if (s.phase === 'order' && s.orderRoll) return { type: 'orderRoll', key: `order:${s.orderRoll.round}` };
+  if (!s.pending) return null;
+  if (s.phase === 'roll' && s.pending.kind === 'roll') return { type: 'roll', key: `roll:${s.version}` };
+  if (s.phase === 'act' && s.turn && s.turn.extraRoll) return { type: 'roll', key: `roll:${s.version}` };
+  if (s.phase === 'blackHole') return { type: 'bhRoll', key: `bh:${s.version}` };
+  return null;
 }
 
 // ───────────────────────── 메인 함수 ─────────────────────────
@@ -215,6 +228,9 @@ function handle(env) {
   const { s, action } = env;
   const a = action;
   if (s.phase === 'gameover') return fail(env, '게임이 끝났어요');
+  // 어떤 상태를 보고 보낸 행동인지(at = 그때의 version). 그사이 상태가 바뀌었으면 받지 않는다
+  // (시간이 다 돼 자동으로 굴린 뒤 늦게 도착한 클릭이 다음 굴림을 대신하지 않게)
+  if (a.at != null && a.at !== s.version) return fail(env, '이미 지난 행동이에요');
 
   if (a.type === 'start') {
     if (s.phase !== 'setup') return fail(env, '이미 시작됨');
@@ -223,10 +239,11 @@ function handle(env) {
     s.eventDeck = buildEventDeck(env);
     env.ev.push({ t: 'gameStart', rounds: s.settings.rounds });
     log(env, `게임 시작! ${s.settings.rounds}라운드`);
-    roundStart(env);
-    if (s.phase !== 'quiz') beginTurn(env);
+    startOrderRoll(env);
     return true;
   }
+
+  if (a.type === 'orderRoll') return handleOrderRoll(env);
 
   // 퀴즈 관련 행동
   if (['answer', 'buzz', 'interceptEnd', 'quizTimeout', 'continue'].includes(a.type)) {
@@ -416,6 +433,83 @@ function removeCard(p, key) {
   if (i >= 0) p.cards.splice(i, 1);
 }
 
+// ───────────────────────── 순서 정하기 ─────────────────────────
+// 게임을 시작하면 모두 주사위 2개를 굴려 합이 큰 사람부터 1번, 2번… 순서가 된다.
+// 합이 같은 사람끼리는 그 사람들만 다시 굴려 순서를 가린다.
+// groups: 순서대로 늘어선 묶음. 1명짜리 묶음은 순서가 정해진 것, 여러 명이면 다시 굴릴 사람들
+
+function startOrderRoll(env) {
+  const { s, ev } = env;
+  const ids = activePlayers(s).map((p) => p.id);
+  s.phase = 'order';
+  s.pending = { kind: 'order', actor: null };
+  s.orderRoll = { round: 1, groups: [ids], waiting: ids.slice(), rolls: {}, sums: {}, tie: null, done: false };
+  ev.push({ t: 'orderStart', players: ids });
+  log(env, '순서 정하기: 모두 주사위를 굴려요 (합이 큰 사람부터 1번)');
+}
+
+function handleOrderRoll(env) {
+  const { s, ev, action: a } = env;
+  const o = s.orderRoll;
+  if (s.phase !== 'order' || !o) return fail(env, '순서 정하기 단계가 아님');
+  if (!o.waiting.includes(a.pid)) return fail(env, '이미 굴렸어요');
+  // 몇 번째 굴림을 보고 보낸 것인지(동점으로 다시 굴릴 때 늦게 온 지난 클릭을 막는다)
+  if (a.round != null && a.round !== o.round) return fail(env, '이미 지난 굴림이에요');
+  const d1 = d6(env);
+  const d2 = d6(env);
+  o.rolls[a.pid] = [d1, d2];
+  o.sums[a.pid] = [...(o.sums[a.pid] || []), d1 + d2];
+  o.waiting = o.waiting.filter((id) => id !== a.pid);
+  ev.push({ t: 'orderDice', pid: a.pid, dice: [d1, d2], round: o.round, auto: !!a.auto });
+  log(env, `${nameOf(s, a.pid)}: 순서 주사위 ${d1}+${d2} = ${d1 + d2}${a.auto ? ' (시간이 다 돼 자동)' : ''}`);
+  if (o.waiting.length) return true;
+
+  // 모두 굴렸으면 묶음마다 합이 큰 순서로 나눈다
+  const sum = (id) => o.rolls[id][0] + o.rolls[id][1];
+  const groups = [];
+  const tied = [];
+  for (const g of o.groups) {
+    if (g.length === 1) { groups.push(g); continue; }
+    const sums = [...new Set(g.map(sum))].sort((x, y) => y - x);
+    for (const v of sums) {
+      const sub = g.filter((id) => sum(id) === v);
+      groups.push(sub);
+      if (sub.length > 1) tied.push(sub);
+    }
+  }
+  o.groups = groups;
+  if (tied.length) {
+    o.round += 1;
+    o.waiting = tied.flat();
+    o.tie = tied.map((g) => ({ ids: g, sum: sum(g[0]) }));
+    ev.push({ t: 'orderTie', tie: o.tie, round: o.round });
+    for (const g of o.tie) log(env, `합 ${g.sum} 동점: ${g.ids.map((id) => nameOf(s, id)).join(', ')} 다시 굴려요`);
+    return true;
+  }
+  finishOrderRoll(env);
+  return true;
+}
+
+function finishOrderRoll(env) {
+  const { s, ev } = env;
+  const order = s.orderRoll.groups.map((g) => g[0]);
+  const byId = new Map(s.players.map((p) => [p.id, p]));
+  // 순서대로 자리 번호(1P, 2P…와 색)를 다시 매긴다
+  const rest = s.players.filter((p) => !order.includes(p.id));
+  s.players = [...order.map((id) => byId.get(id)), ...rest];
+  s.players.forEach((p, i) => { p.seat = i; });
+  s.turnIndex = 0;
+  s.pending = null;
+  // 화면에 결과를 보여 주려고 남겨 둔다(phase가 order가 아니면 더는 쓰지 않음)
+  s.orderRoll.done = true;
+  s.orderRoll.order = order;
+  s.orderRoll.waiting = [];
+  ev.push({ t: 'turnOrder', order });
+  log(env, `순서: ${order.map((id, i) => `${i + 1}번 ${nameOf(s, id)}`).join(', ')}`);
+  roundStart(env);
+  if (s.phase !== 'quiz') beginTurn(env);
+}
+
 // ───────────────────────── 라운드와 턴 ─────────────────────────
 
 function roundStart(env) {
@@ -552,7 +646,7 @@ function doRoll(env, p) {
   t.canBuild = false;
   if (isDouble) t.doubles += 1;
   s.pending = null;
-  ev.push({ t: 'dice', pid: p.id, dice: oneDie ? [d1] : [d1, d2], double: isDouble, dir, notes, doubles: t.doubles });
+  ev.push({ t: 'dice', pid: p.id, dice: oneDie ? [d1] : [d1, d2], double: isDouble, dir, notes, doubles: t.doubles, auto: !!env.action.auto });
   log(env, `${p.name}: 주사위 ${oneDie ? d1 : `${d1}+${d2}`}${isDouble ? ' (더블!)' : ''}${dir < 0 ? ' · 거꾸로 이동' : ''}`);
   if (isDouble && t.doubles >= 3) {
     ev.push({ t: 'triple', pid: p.id });
@@ -1090,7 +1184,7 @@ function handleBlackHole(env, p) {
   const ok = d1 === d2;
   s.pending = null;
   s.turn.rolled = true;
-  ev.push({ t: 'dice', pid: p.id, dice: [d1, d2], double: ok, dir: 1, notes: ['blackhole'], doubles: 0 });
+  ev.push({ t: 'dice', pid: p.id, dice: [d1, d2], double: ok, dir: 1, notes: ['blackhole'], doubles: 0, auto: !!env.action.auto });
   if (ok) {
     p.bhTurns = 0;
     ev.push({ t: 'bhEscape', pid: p.id });
